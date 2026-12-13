@@ -1,10 +1,9 @@
-# Documentation sources live in docs_en/; HTML is written to site_en/.
 site_name: Crash Frontier
 site_description: Joint bounds on crash probability and conditional depth from option bid-ask quotes
 site_url: https://michaelzh6552.github.io/crashfrontier/
 repo_url: https://github.com/Michaelzh6552/crashfrontier
 docs_dir: docs_en
-site_dir: site_en
+site_dir: site
 use_directory_urls: false
 
 # Keep requirements.txt out of the site. A leading / avoids matching nested paths.
@@ -24,6 +23,7 @@ validation:
 
 theme:
   name: material
+  custom_dir: overrides
   language: en
   font: false
   logo: assets/brand/crashfrontier-mark.svg
@@ -34,33 +34,23 @@ theme:
     - navigation.indexes
     - navigation.sections
     - navigation.top
-    - navigation.tracking
     - search.highlight
     - search.suggest
     - content.code.copy
     - toc.follow
   palette:
-    - scheme: default
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
-    - scheme: slate
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to light mode
+    scheme: slate
+    primary: custom
+    accent: custom
 
 extra_css:
   - stylesheets/crashfrontier.css
+  - stylesheets/editorial.css
+  - stylesheets/art-direction.css
+  - stylesheets/documentary.css
 
 extra_javascript:
   - javascripts/theme.js
-  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
-  - https://unpkg.com/mermaid@11.12.0/dist/mermaid.min.js
-  - javascripts/mermaid.js
 
 plugins:
   - search
@@ -99,15 +89,15 @@ nav:
   - Getting started:
     - Install: getting-started/install.md
     - Market data: getting-started/data.md
-    - Plot the first figure: getting-started/first-frontier.md
-    - Read the figure and the numbers: getting-started/read-the-chart.md
+    - Plot your first frontier: getting-started/first-frontier.md
+    - Read the figure: getting-started/read-the-chart.md
   - User guide:
     - Overview: user-guide/index.md
     - Select a cross-section: user-guide/select-cross-section.md
     - Risk-neutral: user-guide/risk-neutral.md
-    - Physical γ=1/2: user-guide/physical.md
+    - Physical frontier: user-guide/physical.md
     - Quote sets: user-guide/quote-sets.md
-    - Report page: user-guide/reports.md
+    - Figures and reports: user-guide/reports.md
     - Scenario check: user-guide/scenario.md
     - Term structure: user-guide/term-structure.md
     - Threshold profile: user-guide/threshold-profile.md
@@ -145,4 +135,4 @@ nav:
     - Exceptions: reference/errors.md
     - Configuration: reference/configuration.md
     - Papers: reference/papers.md
-    - Command-line appendix: reference/cli.md
+    - Command line: reference/cli.md

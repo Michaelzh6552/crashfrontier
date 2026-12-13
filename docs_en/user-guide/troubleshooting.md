@@ -1,14 +1,14 @@
 # Troubleshooting
 
-Work in this order: **load data → check the cross-section → read solver status → interpret the result**. The script below reproduces a missing date, an inapplicable quote set, and an infeasible physical cross-section.
+A missing date, an invalid quote set and an infeasible model call for different
+remedies. Check the input rows and expiry first, then inspect the solver status.
 
 ## Diagnostic script
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
-
-Save as `troubleshooting.py` and run `python troubleshooting.py`.
+Save the script as `troubleshooting.py` and run `python troubleshooting.py`.
 
 ```python
 import os
@@ -56,8 +56,11 @@ def main() -> None:
         ds.cross_section("2017-07-05", days=2)
     except NoEligibleExpiryError as exc:
         print(str(exc).splitlines()[0])
-        print("n_put_strikes for days=2 in expiries:",
-              int(ds.expiries("2017-07-05").query("days == 2")["n_put_strikes"].iloc[0]))
+        short = ds.expiries("2017-07-05").query("days == 2")
+        if short.empty:
+            print("No two-day expiry in this extract.")
+        else:
+            print(short[["root", "am_settlement", "n_put_strikes"]].to_string(index=False))
 
     heading("4. correct cross-section check")
     cs = ds.cross_section("2017-07-05", target_days=14, window=(7, 21))
@@ -136,7 +139,7 @@ Exceptions imported from `crashfrontier.errors`: `SchemaError`, `NoSuchDateError
 
 ### Loading
 
-The date index for a large CSV is `{cache_dir}/{stem}.index.json`. A stored source path that does not match the file, or a change in size or mtime, rebuilds it. Several files with the same stem opened together get a short path hash in the name. If you omit `cache_dir`, the default is a `CACHE/` folder two levels above the first option file. If `Dataset.describe()` runs, the index is usually usable.
+The date index for a large CSV is `{cache_dir}/{stem}.index.json`. Python rebuilds the index when its format, source revision or column settings change. For a stale CLI index, run `crashfrontier index --data /path/to/market-data --force`. Several files with the same stem opened together get a short path hash in the name. If you omit `cache_dir`, the default is a `CACHE/` folder two levels above the first option file. If `Dataset.describe()` runs, the index is usually usable.
 
 `cross_section(..., forward=F)` cannot revive an expiry whose forward is NaN. A rate series with no observation on or before the quote date raises `ValueError` (the message mentions `rates=0.0`). `rates=None` is explicit \(r=0\).
 

@@ -1,7 +1,10 @@
 # File formats and column aliases
 
-`crashfrontier.data.readers` reads tables. `ColumnMap.detect` maps columns.
-`classify_table` buckets a directory by header only.
+File extensions determine how the reader opens each table. Column headers identify
+its contents and map vendor names to the fields used by Crash Frontier.
+
+`crashfrontier.data.readers` handles file formats. `classify_table` inspects the
+header and `ColumnMap.detect` identifies the columns.
 
 ## Suffix → `file_kind`
 

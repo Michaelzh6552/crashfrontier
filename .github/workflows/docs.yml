@@ -15,6 +15,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test-package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ".[dev,excel,parquet,solvers]"
+      - run: python -m pytest -q
+      - name: Run the quick start with the installed package
+        run: |
+          cd "$RUNNER_TEMP"
+          crashfrontier --help
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          readme = Path(os.environ["GITHUB_WORKSPACE"], "README.md").read_text()
+          example = readme.split("## Quick start", 1)[1].split("```python", 1)[1].split("```", 1)[0]
+          exec(compile(example, "README.md", "exec"))
+          PY
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -24,12 +50,13 @@ jobs:
           python-version: "3.12"
       - run: pip install -r docs_en/requirements.txt
       - run: mkdocs build --strict
+      - run: mkdocs build --strict -f mkdocs.offline.yml
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site_en
+          path: site
 
   deploy:
-    needs: build
+    needs: [build, test-package]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

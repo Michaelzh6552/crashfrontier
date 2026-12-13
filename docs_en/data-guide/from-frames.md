@@ -1,7 +1,7 @@
-# `Dataset.from_frames`
+# Read pandas tables {#datasetfrom_frames}
 
-Use this for multi-day pandas tables already in memory. The CLI cannot read
-a DataFrame. The implementation is the constructor:
+Pass in-memory tables to `Dataset.from_frames` to work with multiple trading
+dates. This entry point is available through Python. The command line reads files.
 
 ```python
 @classmethod
@@ -45,7 +45,7 @@ paired with a forward table, the reference price is the median forward on
 the **first observation date** (same as the file path). If your own strikes
 are already in index points, pass `strike_scale=1.0`.
 
-## `spec()` is unavailable; extra workers fall back to one process
+## Single-process execution {#spec-is-unavailable-extra-workers-fall-back-to-one-process}
 
 `Dataset.spec()` raises
 `ValueError: in-memory option source cannot be serialized` when the option

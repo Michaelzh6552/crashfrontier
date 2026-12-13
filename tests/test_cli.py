@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from crashfrontier.cli import _index_cache_names, _index_file_state, _read_dates_file, main
-from crashfrontier.data.index import build_date_index
+from crashfrontier.data.index import INDEX_VERSION, build_date_index, file_revision
 
 
 def _run(raw_dir: Path, cache: Path, command: str, *args: str) -> int:
@@ -644,6 +644,9 @@ def test_index_file_state_checks_source_and_dayfirst(tmp_path: Path) -> None:
         "delimiter": ",",
     }
     index_path.write_text(json.dumps(payload), encoding="utf-8")
+    assert _index_file_state(csv_path, index_path, 0, ",", dayfirst=None) == "stale"
+    payload.update(version=INDEX_VERSION, revision=list(file_revision(csv_path)))
+    index_path.write_text(json.dumps(payload), encoding="utf-8")
     assert _index_file_state(csv_path, index_path, 0, ",", dayfirst=None) == "ok"
     payload["dayfirst"] = True
     index_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -655,3 +658,26 @@ def test_index_file_state_checks_source_and_dayfirst(tmp_path: Path) -> None:
     payload.pop("source")
     index_path.write_text(json.dumps(payload), encoding="utf-8")
     assert _index_file_state(csv_path, index_path, 0, ",", dayfirst=True) == "missing"
+
+
+@pytest.mark.parametrize("mode", ["hard", "relaxed"])
+def test_nested_report_uses_the_displayed_layer(raw_dir, tmp_path, mode):
+    stem = tmp_path / mode
+    code = _run(
+        raw_dir, tmp_path / "cache", "frontier",
+        "--date", "2021-07-21", "--days", "14",
+        "--nested", "--sets", "put_pair", "--mode", mode,
+        "--support-cap", "5", "--layout", "report", "--export", "csv,json",
+        "--formats", "png", "--out", str(stem),
+    )
+    assert code == 0
+    quotes = pd.read_csv(f"{stem}_quotes.csv", dtype={"quote_id": str})
+    positions = pd.read_csv(f"{stem}_binding.csv")
+    labels = positions.loc[positions.kind.eq("quote"), "label"]
+    assert set(labels.str.rsplit(" ", n=1).str[0]) <= set(quotes.quote_id)
+    constraints = set(positions.loc[positions.kind.eq("structural"), "label"])
+    assert ("slack_budget" in constraints) == (mode == "relaxed")
+    assert "support_cap" in constraints
+    payload = json.loads(stem.with_suffix(".json").read_text())
+    assert set(payload["frontiers"]) == {"put_pair"}
+    assert [row["label"] for row in payload["certificate"]] == positions.label.tolist()

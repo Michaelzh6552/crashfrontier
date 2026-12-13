@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from crashfrontier._support_cap import SupportCapConflict
 from crashfrontier.config import (
     DEFAULT_P0,
     DEFAULT_SUPPORT_CAP,
@@ -15,12 +16,14 @@ from crashfrontier.config import (
     ConicSettings,
     GridSettings,
     LPSettings,
+    validate_gamma,
 )
 from crashfrontier.data.cross_section import CrossSection
 from crashfrontier.data.quote_sets import select_quote_set
 from crashfrontier.errors import InfeasibleCrossSectionError, SolverFailure
 from crashfrontier.physical.gamma1 import Gamma1Model
 from crashfrontier.physical.gamma2 import Gamma2Model
+from crashfrontier.physical.solve import certified_feasible
 from crashfrontier.geometry.depth import (
     area_ratio,
     depth_boundary as sample_depth_boundary,
@@ -49,8 +52,8 @@ from crashfrontier.riskneutral.lp import (
     marginal_bounds,
     portfolio_bounds,
     scenario_feasible,
-    solve_lp,
     support,
+    system_feasible,
 )
 
 __all__ = [
@@ -376,9 +379,7 @@ def compute_frontier(
     when ``gamma=0``. Pass ``support_cap=None`` for unbounded support at any
     gamma.
     """
-    gamma = int(gamma)
-    if gamma not in {0, 1, 2}:
-        raise ValueError(f"unsupported gamma {gamma}; expected 0, 1, or 2")
+    gamma = validate_gamma(gamma)
     if lp_settings is None:
         lp_settings = LPSettings()
     if grid_settings is None:
@@ -495,6 +496,7 @@ def compute_frontier(
         "max_duality_gap": max(duality_gaps) if duality_gaps else float("nan"),
         "budget": None if system.budget is None else float(system.budget),
         "minimum_slack": float(system.minimum_slack),
+        "full_strike_count": full_strike_count,
         "statuses": statuses,
         "elapsed_seconds": float(elapsed),
         "relaxed": bool(relaxed_fallback),
@@ -560,7 +562,7 @@ def nested_frontiers(
     to that layer. An infeasible layer raises ``InfeasibleCrossSectionError``
     rather than omitting the set.
     """
-    gamma = int(gamma)
+    gamma = validate_gamma(gamma)
     names = _nested_names(sets, gamma)
     accumulate = bool(gamma > 0) if accumulate_halfplanes is None else bool(accumulate_halfplanes)
     options = dict(kwargs)
@@ -673,9 +675,7 @@ def scenario_check(
     **kwargs,
 ) -> dict:
     """Feasibility of a ``(prob, loss)`` scenario against quotes and geometry."""
-    gamma = int(gamma)
-    if gamma not in {0, 1, 2}:
-        raise ValueError(f"unsupported gamma {gamma}; expected 0, 1, or 2")
+    gamma = validate_gamma(gamma)
     frontier = compute_frontier(cs, float(K), gamma=gamma, quote_set=quote_set, **kwargs)
     geometry = frontier.contains(prob, loss)
     method = "lp" if gamma == 0 else "socp"
@@ -729,7 +729,7 @@ def portfolio_bound(
     **kwargs,
 ) -> tuple[float, float]:
     """Normalized price interval ``(-h(-u), h(u))`` for a linear crash payoff."""
-    gamma = int(kwargs.pop("gamma", 0))
+    gamma = validate_gamma(kwargs.pop("gamma", 0))
     if gamma != 0:
         raise ValueError("portfolio_bound is defined for gamma=0")
     quotes, name, _design = _resolve_quotes(
@@ -769,10 +769,10 @@ def binding_quotes(
 ) -> DualCertificate:
     """Static super-replicating certificate in a raw ``(prob, loss)`` direction.
 
-    The hard system is used when it is feasible. Otherwise the solver falls
-    back to the relaxed slack-budget system and a warning is recorded.
+    With the default mode, a confirmed hard infeasibility triggers the
+    relaxed system. Pass the frontier mode and budget to reproduce a layer.
     """
-    gamma = int(kwargs.pop("gamma", 0))
+    gamma = validate_gamma(kwargs.pop("gamma", 0))
     if gamma != 0:
         raise ValueError("binding_quotes is defined for gamma=0")
     quotes, name, _design = _resolve_quotes(
@@ -784,7 +784,7 @@ def binding_quotes(
         problem, system, fallback = _configure_gamma0(
             quotes,
             float(K),
-            mode="auto",
+            mode=kwargs.get("mode", "auto"),
             budget=kwargs.get("budget"),
             support_cap=cap,
             lp_settings=lp_settings,
@@ -828,11 +828,8 @@ def _compute_physical(
         raise ValueError(f"unrecognized reconstruction method {method!r}")
     model = _physical_model(quotes, K, gamma, cap, conic_settings)
     used = model.quotes
-    interior_ok, eta_star, interior_violation, interior_status = model.interior_margin()
-    if not interior_ok:
-        logger.warning("%s (status=%s)", _PHYSICAL_INTERIOR_WARNING, interior_status)
     feasible = model.feasibility()
-    if not feasible.ok:
+    if not certified_feasible(feasible, stage=f"gamma={gamma}, quote_set={set_name}"):
         raise _infeasible_error(
             cs,
             set_name,
@@ -841,6 +838,9 @@ def _compute_physical(
             status=str(feasible.status),
             detail=str(feasible.status),
         )
+    interior_ok, eta_star, interior_violation, interior_status = model.interior_margin()
+    if not interior_ok:
+        logger.warning("%s (status=%s)", _PHYSICAL_INTERIOR_WARNING, interior_status)
     prob_lo, prob_hi, prob_violation = model.bounds("prob")
     loss_lo, loss_hi, loss_violation = model.bounds("loss")
     if not np.all(np.isfinite([prob_lo, prob_hi, loss_lo, loss_hi])):
@@ -1061,7 +1061,7 @@ def _infeasible_error(
     extra = ""
     if detail and str(detail) != str(status):
         extra = f": {detail}"
-    hint = _INFEASIBLE_HINT if int(gamma) > 0 else ""
+    hint = _INFEASIBLE_HINT if int(gamma) > 0 and support_cap is not None else ""
     message = (
         f"infeasible cross-section {_iso_date(date)} → {_iso_date(expiry)} "
         f"(quote_set={quote_set}, gamma={int(gamma)}, support_cap={cap_text}, "
@@ -1129,16 +1129,10 @@ def _configure_gamma0(
 ) -> tuple[MeasureProblem, ConstraintSystem, bool]:
     try:
         problem = build_problem(quotes, float(K), full_strike_count, support_cap=support_cap)
-    except ValueError as exc:
-        text = str(exc)
-        if support_cap is not None and (
-            "positive call bid is incompatible with support cap" in text
-            or "support cap leaves fewer than two strikes" in text
-        ):
-            raise InfeasibleCrossSectionError(
-                f"support_cap={float(support_cap):g} makes the risk-neutral system infeasible: {text}"
-            ) from exc
-        raise
+    except SupportCapConflict as exc:
+        raise InfeasibleCrossSectionError(
+            f"support_cap={support_cap:g} makes the risk-neutral system infeasible: {exc}"
+        ) from exc
     fallback = False
     if mode == "auto":
         system = configure_constraints(problem, lp_settings, "hard")
@@ -1157,22 +1151,10 @@ def _configure_gamma0(
         )
     if support_cap is not None:
         system = impose_support_cap(system, float(support_cap))
-        constrained = system.problem
-        feasible = solve_lp(
-            np.zeros(constrained.slack_objective.shape, dtype=float),
-            system.A_ub,
-            system.b_ub,
-            constrained.A_eq,
-            constrained.b_eq,
-            constrained.bounds,
-            lp_settings,
-        )
-        if not feasible.success:
-            if int(feasible.status) == 2:
-                raise InfeasibleCrossSectionError(
-                    f"support_cap={float(support_cap):g} makes the risk-neutral system infeasible"
-                )
-            raise SolverFailure(f"support-cap feasibility check failed: {feasible.message}")
+        if not system_feasible(system, lp_settings, stage="support-cap"):
+            raise InfeasibleCrossSectionError(
+                f"support_cap={float(support_cap):g} makes the risk-neutral system infeasible"
+            )
     return problem, system, fallback
 
 

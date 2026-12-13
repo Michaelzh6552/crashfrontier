@@ -8,7 +8,7 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 import pandas as pd
 
-from crashfrontier.data.parse import parse_dates, parse_numeric
+from crashfrontier.data.parse import infer_dayfirst, parse_dates, parse_numeric
 from crashfrontier.data.readers import read_table
 from crashfrontier.data.schema import ALIASES, normalize_name
 from crashfrontier.errors import SchemaError
@@ -50,8 +50,9 @@ class SeriesRate:
     ) -> None:
         if unit not in _UNITS:
             raise SchemaError(f"rate unit must be 'percent' or 'decimal', got {unit!r}")
-        self._dayfirst = dayfirst
-        frame = _prepare_series_table(table, unit=unit, dayfirst=dayfirst)
+        date_col = _find_date_column(table, dayfirst=dayfirst)
+        self._dayfirst = infer_dayfirst(table[date_col], dayfirst=dayfirst)
+        frame = _prepare_series_table(table, date_col, unit=unit, dayfirst=self._dayfirst)
         self._dates = pd.DatetimeIndex(frame["date"])
         self._values = frame["rate"].to_numpy(dtype=float)
 
@@ -72,8 +73,9 @@ class ZeroCurveRate:
     name = "zero_curve"
 
     def __init__(self, table: pd.DataFrame, *, dayfirst: bool | None = None) -> None:
-        self._dayfirst = dayfirst
-        self._curves = _prepare_zero_curves(table, dayfirst=dayfirst)
+        date_col = _find_date_column(table, dayfirst=dayfirst)
+        self._dayfirst = infer_dayfirst(table[date_col], dayfirst=dayfirst)
+        self._curves = _prepare_zero_curves(table, date_col, dayfirst=self._dayfirst)
         self._curve_dates = sorted(self._curves)
 
     def rate(self, date: pd.Timestamp, days: int) -> float:
@@ -143,11 +145,11 @@ def _source_from_frame(
 
 def _prepare_series_table(
     table: pd.DataFrame,
+    date_col: str,
     *,
     unit: str,
     dayfirst: bool | None,
 ) -> pd.DataFrame:
-    date_col = _find_date_column(table, dayfirst=dayfirst)
     value_col = _first_numeric_column(table, exclude={date_col})
     frame = pd.DataFrame(
         {
@@ -166,10 +168,10 @@ def _prepare_series_table(
 
 def _prepare_zero_curves(
     table: pd.DataFrame,
+    date_col: str,
     *,
     dayfirst: bool | None,
 ) -> dict[pd.Timestamp, tuple[np.ndarray, np.ndarray]]:
-    date_col = _find_date_column(table, dayfirst=dayfirst)
     days_col = _require_column(table.columns, ("days",), "days")
     rate_col = _require_column(table.columns, _RATE_ALIASES, "rate")
     frame = pd.DataFrame(

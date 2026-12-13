@@ -1,14 +1,17 @@
-# Risk-neutral frontier (γ = 0)
+# Risk-neutral frontier {#risk-neutral-frontier-γ--0}
 
-\(\gamma=0\) is the crash probability and expected crash loss allowed by arbitrage-free measures \(\mathbb{Q}\) that are compatible with bid–ask quotes. The script below uses the 14-day cross-section on 2017-07-05, computes the risk-neutral put wing, and records `mode`, `method`, and `status`.
+Which combinations of crash probability and expected loss can a risk-neutral
+distribution produce while pricing every selected put within its bid–ask spread?
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+For the 14-day expiry on 5 July 2017, use the put wing with γ = 0. The output
+includes the constraint `mode`, reconstruction `method` and solver `status`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `risk_neutral.py` and run `python risk_neutral.py`.
+Save the script as `risk_neutral.py` and run `python risk_neutral.py`.
 
 ```python
 import os
@@ -77,10 +80,8 @@ prob=[0.000656508, 0.00692565]  loss=[0.00011202, 0.000175214]  depth=[0.0161747
 The cross-section has 55 puts and 54 enter the program.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/01_first_frontier.png" alt="Risk-neutral put-wing probability-loss frontier and conditional depth" loading="lazy">
-  <figcaption>
-    2017-07-05 → 2017-07-19 (14 days), K=0.90, γ=0 put wing. The package does not include these quotes.
-  </figcaption>
+  <img src="../assets/images/examples/01_first_frontier.png" width="2202" height="967" alt="Risk-neutral put-wing probability-loss frontier and conditional depth" loading="lazy">
+  <figcaption>The SPX put wing on 5 July 2017 for the 19 July expiry, with K = 0.90 and γ = 0.</figcaption>
 </figure>
 
 ### `mode`, `method`, `status`
@@ -103,7 +104,9 @@ At \(\gamma=0\), `solver_gap` is the largest LP dual gap. `interior_ok=False` me
 
 `support_cap="auto"`: unbounded at \(\gamma=0\), `5.0` at \(\gamma>0\). Any \(\gamma\) accepts `support_cap=None` (also the strings `"none"` / `"null"` / `"unbounded"`) for no upper bound. Passing a finite `5` here is a different right-tail assumption.
 
-At \(\gamma>0\) a finite \(B\) must exceed \(\max(1,K)\), and a strike \(x\ge B\) with a positive call bid raises `ValueError`. Those checks are not applied at \(\gamma=0\): a finite \(B\) is only an extra LP tail constraint.
+For all three models a finite \(B\) must exceed \(\max(1,K)\). A call struck at or above \(B\) pays zero, so its normalized bid–ask interval must contain zero within numerical tolerance. This also applies to puts converted to calls. Incompatible quotes raise `InfeasibleCrossSectionError` at \(\gamma=0\) and `ValueError` at \(\gamma=1,2\). The check runs before any slack budget is set.
+
+Only confirmed infeasibility of the hard LP triggers automatic relaxation. If a feasibility solve times out or fails validation, `SolverFailure` preserves the reason.
 
 ### Where depth comes from
 

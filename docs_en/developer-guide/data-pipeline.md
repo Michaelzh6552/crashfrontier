@@ -1,8 +1,8 @@
-# Data pipeline, canonical schema, and CrossSection invariants
+# From quotes to solver inputs {#data-pipeline-canonical-schema-and-crosssection-invariants}
 
-The data layer reduces arbitrary OptionMetrics-style input to two tables:
-**canonical option rows** and **CrossSection.quotes**. Solvers see only the
-latter.
+The data layer maps vendor fields to a common schema, selects one expiry and
+normalizes prices. Only the resulting `CrossSection.quotes` table enters the
+solver.
 
 ## Pipeline
 
@@ -79,7 +79,7 @@ names.
 - **Settlement**: nonzero numeric → 1. Strings `AM`/`A`/`1`/`TRUE`/`Y` → 1;
   `PM`/`P`/`0`/`FALSE`/`N` → 0. Missing column and `(root == "SPX")`: monthly
   SPX is AM=1; `SPXW` and empty root are 0.
-- **Strike scale**: candidates `(1,10,100,1000)`. With a reference price,
+- **Strike scale**: parse commas and dollar signs before computing the median. Candidates `(1,10,100,1000)`. With a reference price,
   minimise $|\log(\mathrm{median}(strike)/s / F_{\mathrm{ref}})|$. Without:
   median > 1e5 → 1000, else 1, plus a warning. `Dataset` reference-price
   chain: median of that date on the forward table → median of the
@@ -104,21 +104,14 @@ the first option file, not the file's own directory. For example,
 `/market/RAW_DATA/options.csv` maps to `/market/CACHE`. Override with
 `Dataset(cache_dir=...)`.
 
-`build_date_index` (`data/index.py`) is the only path allowed to scan a giant
-CSV sequentially in full: record each raw date string’s `[start,end)` byte
-interval and write JSON. A file opened alone is cached as
-`{stem}.index.json`. When one dataset opens several files that share a
-stem, each name gains a 12-character hash of the resolved path
-(`{stem}-{hash}.index.json`). On load, the stored `source` must match that
-path. The index is rebuilt when `source`, `size`, `mtime`, `date_column`,
-or the delimiter disagree.
-Fields before the date column must not contain a quoted delimiter.
-
-The date-list cache uses the same file names with suffix `dates.json`.
-For `options.csv.gz` the stem is `options.csv`. The payload records
-`source`, `size`, `mtime`, and `dayfirst`. A different `dayfirst`, or a
-stored source that does not match the file being opened, misses and the
-dates are scanned again.
+`build_date_index` records one or more byte ranges per raw observation date
+in `{stem}.index.json`. The scanner counts complete CSV records, including
+quoted delimiters and line breaks. For colliding stems the file name
+includes a 12-character hash of the resolved path. Chunk scans use a
+`.dates.json` suffix. Both caches retain raw observation and expiry values
+so the reader can infer the date order across files before selecting rows.
+Cache validation checks the source path, file revision, and relevant column
+settings. See [large files](../data-guide/large-files.md).
 
 Missing optional format engines raise `ImportError` with an install hint.
 Parquet asks for `crashfrontier[parquet]` (`pyarrow`). `.xlsx` and `.xlsm`
@@ -139,8 +132,8 @@ ask for `crashfrontier[excel]` (`openpyxl`). `.xls` asks for `xlrd`, and
 5. Date + price aliases → `"spot"`
 6. Else → `"unknown"` (ignored, `info`)
 
-`from_directory`: more than one forwards / zero_curve / rate_series →
-`SchemaError`. Spot filenames containing `vix` or `vx` are dropped even
+`from_directory` uses explicit `forwards`, `rates` and `spot` arguments first.
+Automatic discovery raises `SchemaError` for multiple forward or rate tables. Spot filenames containing `vix` or `vx` are dropped even
 when that file is the only spot candidate. If more than one spot file
 remains, prefer names containing `spx`/`spot`/`secprd`/`underlying`/`index`;
 still multiple → `SchemaError`.
@@ -148,14 +141,15 @@ still multiple → `SchemaError`.
 ## Forwards, rates, spot
 
 Default forward chain `("table", "column", "parity")`; `resolve_forward`
-takes the first finite value. `CrossSection.forward_source` is
+takes the first positive finite value. `CrossSection.forward_source` is
 `table` | `column` | `parity` | `user`.
 
 - `ForwardTable`: key `(date, expiry)`. Several rows and `am` given → match
   settlement; still several or `am is None` → `_pm_or_first` (prefer
   `am_settlement==0`, i.e. PM).
-- `ForwardColumn`: median of the option-file `forward_price` column by
-  `(expiry, am_settlement)`. The observation date is ignored.
+- `ForwardColumn` takes the median positive finite `forward_price`.
+  `Dataset` supplies only the rows for the chosen date, expiry, settlement,
+  and root.
 - `ParityForward`: strikes with a compliant C and P,
   $F_\kappa=\kappa+(C_{\mathrm{mid}}-P_{\mathrm{mid}})/D$; reference is
   finite spot else the median of $F_\kappa$; take the median of at most 9
@@ -208,13 +202,13 @@ Normalisation (`_normalize`):
 
 $$
 x=\frac{\kappa}{F},\quad
-\texttt{norm\_bid}=\frac{\mathrm{bid}}{DF},\quad
-\texttt{norm\_ask}=\frac{\mathrm{ask}}{DF}
+\mathrm{norm\_bid}=\frac{\mathrm{bid}}{DF},\quad
+\mathrm{norm\_ask}=\frac{\mathrm{ask}}{DF}
 $$
 
-- Call: `norm_l=norm_bid`, `norm_u=norm_ask`
-- Put: `norm_l=\mathrm{norm\_bid}+1-x`, `norm_u=\mathrm{norm\_ask}+1-x`
-- `log_moneyness=\log x` (NaN if $x\le 0$)
+- Call: $\mathrm{norm\_l}=\mathrm{norm\_bid}$, $\mathrm{norm\_u}=\mathrm{norm\_ask}$
+- Put: $\mathrm{norm\_l}=\mathrm{norm\_bid}+1-x$, $\mathrm{norm\_u}=\mathrm{norm\_ask}+1-x$
+- $\mathrm{log\_moneyness}=\log x$; NaN when $x\le 0$.
 - `role`: put and $x\le 1$ → `otm_put`; call and $x\ge 1$ → `otm_call`; else
   `itm`. ATM puts/calls count as OTM
   (`tests/test_cross_section.py::test_role_atm_and_itm`).

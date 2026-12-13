@@ -1,14 +1,12 @@
 # Read the figure
 
-`plot_frontier_panels` places the joint probability–loss set on the left and
-its conditional-depth representation on the right.
+Both panels show the same set of scenarios. Read expected loss on the left and
+average depth conditional on a crash on the right. The horizontal axis gives crash
+probability in both panels.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/00_synthetic_frontier.png" alt="Synthetic crash frontier with probability-loss and probability-depth panels" loading="eager">
-  <figcaption>
-    Synthetic output from the self-contained first example. Later pages use
-    the same panel layout.
-  </figcaption>
+  <img src="../assets/images/examples/00_synthetic_frontier.png" width="2202" height="967" alt="Synthetic crash frontier with probability-loss and probability-depth panels" loading="eager">
+  <figcaption>Risk-neutral bounds from 18 synthetic puts with 14 days to expiry and K = 0.90.</figcaption>
 </figure>
 
 ## Coordinates and units

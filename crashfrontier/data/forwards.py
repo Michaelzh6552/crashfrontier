@@ -8,7 +8,13 @@ from typing import Protocol, runtime_checkable
 import numpy as np
 import pandas as pd
 
-from crashfrontier.data.parse import parse_cp_flag, parse_dates, parse_numeric
+from crashfrontier.data.parse import (
+    infer_dayfirst,
+    parse_cp_flag,
+    parse_dates,
+    parse_numeric,
+    settlement_flags,
+)
 from crashfrontier.data.readers import read_table
 from crashfrontier.data.schema import ALIASES, normalize_name
 from crashfrontier.errors import MissingForwardError, SchemaError
@@ -25,7 +31,7 @@ logger = logging.getLogger("crashfrontier")
 
 _EXPIRY_ALIASES = ("expiration", "exdate", "expiry", "expiration_date", "maturity")
 _FORWARD_ALIASES = ("forwardprice", "forward_price", "forward", "fwd", "fwd_price", "f")
-_SETTLEMENT_ALIASES = ("amsettlement", "am_settlement", "am_set_flag", "settlement")
+_SETTLEMENT_ALIASES = ALIASES["am_settlement"]
 _PARITY_NEAREST = 9
 _PARITY_MIN_STRIKES = 2
 
@@ -48,8 +54,8 @@ class ForwardTable:
     name = "table"
 
     def __init__(self, table: pd.DataFrame, *, dayfirst: bool | None = None) -> None:
-        self._dayfirst = dayfirst
-        frame = _canonicalize_forward_table(table, dayfirst=dayfirst)
+        self._dayfirst = _date_order(table, dayfirst)
+        frame = _canonicalize_forward_table(table, dayfirst=self._dayfirst)
         self._groups = _index_forward_rows(frame)
 
     @classmethod
@@ -94,8 +100,8 @@ class ForwardColumn:
     name = "column"
 
     def __init__(self, rows: pd.DataFrame, *, dayfirst: bool | None = None) -> None:
-        self._dayfirst = dayfirst
-        self._groups = _index_column_forwards(rows, dayfirst=dayfirst)
+        self._dayfirst = _date_order(rows, dayfirst)
+        self._groups = _index_column_forwards(rows, dayfirst=self._dayfirst)
 
     def forward(
         self,
@@ -124,10 +130,10 @@ class ParityForward:
         *,
         dayfirst: bool | None = None,
     ) -> None:
-        self._dayfirst = dayfirst
+        self._dayfirst = _date_order(rows, dayfirst)
         self._discount = float(discount)
         self._spot = float("nan") if spot is None else float(spot)
-        self._panel = _prepare_parity_rows(rows, dayfirst=dayfirst)
+        self._panel = _prepare_parity_rows(rows, dayfirst=self._dayfirst)
 
     def forward(
         self,
@@ -154,11 +160,11 @@ def resolve_forward(
     expiry,
     am_settlement,
 ) -> tuple[float, str]:
-    """Return the first finite forward in ``chain`` and the source name."""
+    """Return the first positive finite forward in ``chain`` and the source name."""
     names = [source.name for source in chain]
     for source in chain:
         value = source.forward(date, expiry, am_settlement)
-        if value is not None and bool(np.isfinite(value)):
+        if value is not None and np.isfinite(value) and value > 0.0:
             return float(value), source.name
     stamp = _as_timestamp(date)
     maturity = _as_timestamp(expiry)
@@ -166,6 +172,14 @@ def resolve_forward(
         f"no forward for date={stamp.date()} expiry={maturity.date()} "
         f"am_settlement={am_settlement}; tried {names}"
     )
+
+
+def _date_order(frame: pd.DataFrame, dayfirst: bool | None) -> bool | None:
+    if dayfirst is not None:
+        return dayfirst
+    date = _match_column(frame.columns, ALIASES["date"])
+    expiry = _match_column(frame.columns, _EXPIRY_ALIASES)
+    return infer_dayfirst(*(frame[key] for key in (date, expiry) if key is not None))
 
 
 def _canonicalize_forward_table(
@@ -187,8 +201,9 @@ def _canonicalize_forward_table(
     if settlement_col is None:
         frame["am_settlement"] = float("nan")
     else:
-        frame["am_settlement"] = parse_numeric(table[settlement_col])
+        frame["am_settlement"] = settlement_flags(table[settlement_col])
     frame = frame.dropna(subset=["date", "expiry", "forward"])
+    frame = frame.loc[np.isfinite(frame["forward"]) & frame["forward"].gt(0.0)]
     frame = frame.drop_duplicates(subset=["date", "expiry", "am_settlement"], keep="last")
     return frame.reset_index(drop=True)
 
@@ -222,8 +237,9 @@ def _index_column_forwards(
     if settlement_col is None:
         frame["am_settlement"] = float("nan")
     else:
-        frame["am_settlement"] = parse_numeric(rows[settlement_col])
+        frame["am_settlement"] = settlement_flags(rows[settlement_col])
     frame = frame.dropna(subset=["expiry", "forward"])
+    frame = frame.loc[np.isfinite(frame["forward"]) & frame["forward"].gt(0.0)]
     grouped = (
         frame.groupby(["expiry", "am_settlement"], dropna=False, sort=False)["forward"]
         .median()
@@ -257,7 +273,7 @@ def _prepare_parity_rows(rows: pd.DataFrame, *, dayfirst: bool | None) -> pd.Dat
         frame["expiry"] = parse_dates(rows["expiry"], dayfirst=dayfirst)
     settlement_col = _match_column(rows.columns, _SETTLEMENT_ALIASES)
     if settlement_col is not None:
-        frame["am_settlement"] = parse_numeric(rows[settlement_col])
+        frame["am_settlement"] = settlement_flags(rows[settlement_col])
     return frame
 
 

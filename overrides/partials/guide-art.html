@@ -1,0 +1,91 @@
+{% if section == 'examples' %}
+  <figure class="cf-bounds">
+    <figcaption>Crash probability <span>K = 0.90 · γ = 0</span></figcaption>
+    {% for name, lower, upper in [
+      ('Put pair', 3.12, 100), ('Local eight', 11.92, 39.33), ('Put wing', 14.02, 37.30)
+    ] %}
+      <div class="cf-bound">
+        <span>{{ name }}</span>
+        <span>{{ '%.2f' | format(lower) }}% – {{ '%.2f' | format(upper) }}%</span>
+        <span class="cf-bound__track" aria-hidden="true">
+          <i style="left: {{ lower }}%; right: {{ 100 - upper }}%"></i>
+        </span>
+      </div>
+    {% endfor %}
+    <div class="cf-bounds__ticks" aria-hidden="true">
+      {% for tick in [0, 25, 50, 75, 100] %}<span>{{ tick }}%</span>{% endfor %}
+    </div>
+    <small>Synthetic quotes · 14 days to expiry</small>
+  </figure>
+{% else %}
+  <figure class="cf-doc-art" aria-hidden="true">
+    <svg viewBox="0 0 480 300" role="presentation" focusable="false">
+      <defs>
+        <pattern id="cf-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+          <path d="M32 0H0V32" fill="none" class="cf-doc-art__grid"/>
+        </pattern>
+      </defs>
+      <rect width="480" height="300" fill="url(#cf-grid)"/>
+      {% if section == 'data-guide' %}
+        {% for row in range(7) %}
+          <g transform="translate(24 {{ 42 + row * 32 }})">
+            {% for col in range(4) %}
+              <rect class="cf-doc-art__cell" x="{{ col * 50 }}" width="{{ 16 + (row * 11 + col * 17) % 25 }}" height="10"/>
+            {% endfor %}
+          </g>
+          <path d="M224 {{ 47 + row * 32 }} C270 {{ 47 + row * 32 }} 264 144 308 144" class="cf-doc-art__flow"/>
+        {% endfor %}
+        {% for scale in [1, 0.70, 0.43] %}
+          <path d="M-72 16L-57 -66L4 -87L66 -20L72 60L-24 87Z" transform="translate(379 144) scale({{ scale }})"
+                class="cf-doc-art__contour cf-doc-art__contour--{{ loop.index0 }}" pathLength="1"/>
+        {% endfor %}
+        <text class="cf-doc-art__label" x="24" y="276">QUOTES</text>
+        <text class="cf-doc-art__label" x="300" y="276">CROSS-SECTION</text>
+      {% elif section == 'reference' %}
+        <g transform="translate(240 150)">
+          {% for angle in [0, 60, 120] %}
+            <ellipse rx="180" ry="78" transform="rotate({{ angle }})" class="cf-doc-art__orbit"/>
+          {% endfor %}
+          {% for angle in range(0,360,30) %}
+            <g transform="rotate({{ angle }})">
+              <line x1="40" x2="135" class="cf-doc-art__grid"/>
+              <circle cx="135" r="{{ 5 if loop.index % 2 else 3 }}" class="cf-doc-art__node"/>
+            </g>
+          {% endfor %}
+          <text class="cf-doc-art__glyph" text-anchor="middle" y="19">ƒ</text>
+        </g>
+        <text class="cf-doc-art__label" x="20" y="62">API</text>
+        <text class="cf-doc-art__label" x="400" y="263">UNITS</text>
+      {% else %}
+        <path class="cf-doc-art__axis" fill="none" d="M38 26V265H452"/>
+        {% if section == 'developer-guide' %}
+          {% for edge in ['M32 136L324 5','M90 295L447 136','M105 35L105 269','M372 12L372 241','M203 2L447 126','M28 169L316 298'] %}
+            <path class="cf-doc-art__tangent" d="{{ edge }}"/>
+          {% endfor %}
+          <path class="cf-doc-art__contour cf-doc-art__contour--0" pathLength="1"
+                d="M105 103L238 20L372 88V169L181 254L105 203Z"/>
+          <path class="cf-doc-art__contour cf-doc-art__contour--1" pathLength="1"
+                d="M105 103L238 20L372 169L181 254Z"/>
+          <circle cx="372" cy="169" r="16" class="cf-doc-art__signal"/>
+          <circle cx="372" cy="169" r="5" class="cf-doc-art__node"/>
+          <text class="cf-doc-art__label" x="398" y="165">h(u)</text>
+        {% else %}
+          <path class="cf-doc-art__axis--dash" d="M88 43H417V232H88Z"/>
+          {% for path in [
+            'M88 232L91 100L192 43L417 196L417 232Z',
+            'M119 207L151 116L192 78L308 173L308 207Z',
+            'M147 188L162 132L195 106L265 163L265 188Z'
+          ] %}
+            <path class="cf-doc-art__contour cf-doc-art__contour--{{ loop.index0 }}" pathLength="1" d="{{ path }}"/>
+          {% endfor %}
+          <circle cx="210" cy="153" r="16" class="cf-doc-art__signal"/>
+          <circle cx="210" cy="153" r="5" class="cf-doc-art__node"/>
+          <text class="cf-doc-art__label" x="289" y="81">SCENARIO</text>
+          <path class="cf-doc-art__flow" d="M220 143L279 76"/>
+        {% endif %}
+        <text class="cf-doc-art__label" x="332" y="290">PROBABILITY</text>
+        <text class="cf-doc-art__label" transform="translate(23 92) rotate(-90)">LOSS</text>
+      {% endif %}
+    </svg>
+  </figure>
+{% endif %}

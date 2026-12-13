@@ -1,29 +1,30 @@
 # Install
 
-`crashfrontier` requires **Python 3.10** or later.
+Crash Frontier runs on Python 3.10 or later. Check the version in the environment
+where you plan to run the examples.
 
 ```bash
 python --version
 ```
 
-Prefer a virtual environment so the install is isolated from the system interpreter:
+Create a virtual environment to keep the package separate from the system interpreter.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Windows PowerShell: `.\.venv\Scripts\Activate.ps1`.
+On Windows, activate the environment in PowerShell with `.\.venv\Scripts\Activate.ps1`.
 
 ## pip
 
-The package is distributed from GitHub; there is no PyPI release:
+Install the package directly from GitHub.
 
 ```bash
 python -m pip install "git+https://github.com/Michaelzh6552/crashfrontier.git"
 ```
 
-CSV files and the default solver stack need nothing further. Add an extra only when you need that format or a fallback solver:
+The base installation includes the CSV reader and default solvers. For other file formats or additional solvers, choose the relevant extras.
 
 | Extra | What it adds |
 |---|---|
@@ -43,16 +44,14 @@ Any subset works, for example `"crashfrontier[parquet] @ git+https://github.com/
 python -c "import crashfrontier; print(crashfrontier.__version__)"
 ```
 
-A printed version string is enough. Continue with [Market data](data.md) or
-run the [self-contained first frontier](first-frontier.md).
+Once the command prints a version number, run the [first example](first-frontier.md)
+or [load market data](data.md).
 
-If `import crashfrontier` raises `ModuleNotFoundError`, the current `python` is not the environment where the package was installed. Check with `which python` (Windows: `where python`) and run the install command above in that interpreter.
+If the import raises `ModuleNotFoundError`, check which interpreter is active with `python -c "import sys; print(sys.executable)"`. Activate the intended environment and repeat the installation there.
 
 ## Install from a source tree
 
-Use this section only if you are changing the library itself. An editable install does **not** require a market-data folder.
-
-From the directory that contains `pyproject.toml`:
+For an editable installation, run these commands from the directory containing `pyproject.toml`.
 
 ```bash
 python3 -m venv .venv

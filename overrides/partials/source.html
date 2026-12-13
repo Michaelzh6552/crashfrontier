@@ -1,0 +1,7 @@
+<a class="md-source" href="{{ config.repo_url }}" title="{{ lang.t('source') }}">
+  <span class="md-source__icon md-icon">
+    {% set icon = config.theme.icon.repo or "fontawesome/brands/git-alt" %}
+    {% include ".icons/" ~ icon ~ ".svg" %}
+  </span>
+  <span class="md-source__repository">{{ config.repo_name }}</span>
+</a>

@@ -1,4 +1,7 @@
-# Module dependencies and call chains
+# Package architecture {#module-dependencies-and-call-chains}
+
+The public functions in `frontier.py` coordinate data selection, optimization and
+reconstruction. The diagram traces each step to the module that implements it.
 
 ## Package layout
 
@@ -15,7 +18,7 @@ crashfrontier/
   data/                readers, canonical schema, cross-sections, quote sets
   geometry/            polygons, depth map, hull/grid, unit box
   riskneutral/         γ=0 LP and duals
-  physical/            γ=1/2 SOCP, cones, rescue solve
+  physical/            γ=1 or γ=2 SOCP, cones, rescue solve
 ```
 
 `config.py` re-exports `ConicSettings` from `physical/solve.py`. The root
@@ -131,8 +134,8 @@ Key functions:
 6. Area is `transformed_area(..., p0)`, not shoelace area. See
    [depth-transform.md](depth-transform.md).
 
-`method="auto"`: in **source**, γ=0 forces `"hull"` and γ>0 forces `"grid"`.
-Do not write that both default to hull.
+With `method="auto"`, the risk-neutral model uses `"hull"` and both physical
+models use `"grid"`.
 
 ## Physical branch: `_compute_physical`
 

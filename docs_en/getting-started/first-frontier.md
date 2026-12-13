@@ -1,9 +1,8 @@
-# First crash frontier
+# Plot your first frontier {#first-crash-frontier}
 
-This example runs after [installing `crashfrontier`](install.md). It creates
-a small
-arbitrage-free option cross-section in memory, so it does not require
-OptionMetrics, a repository checkout, or a `DATA/` directory.
+This example prices puts under a known distribution, then uses the bid and ask
+prices to bound crash risk. After [installation](install.md), you can run it
+without downloading market data.
 
 The synthetic distribution is used only to produce internally consistent put
 quotes. Replace it with your own market data after checking the workflow.
@@ -104,11 +103,8 @@ wrote outputs/first_frontier.json
 ## Generated figure
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/00_synthetic_frontier.png" alt="Synthetic risk-neutral crash frontier and conditional-depth panels" loading="eager">
-  <figcaption>
-    Output from the complete script above. It uses synthetic quotes generated
-    in memory; no market data is bundled with the package.
-  </figcaption>
+  <img src="../assets/images/examples/00_synthetic_frontier.png" width="2202" height="967" alt="Synthetic risk-neutral crash frontier and conditional-depth panels" loading="eager">
+  <figcaption>Risk-neutral bounds from 18 synthetic puts with 14 days to expiry and K = 0.90.</figcaption>
 </figure>
 
 The left panel is the joint set of crash probability and expected loss. The

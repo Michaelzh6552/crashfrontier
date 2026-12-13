@@ -1,7 +1,11 @@
-# γ=0: hard / relaxed LP and dual certificates
+# Linear programs and dual certificates {#γ0-hard--relaxed-lp-and-dual-certificates}
 
-Modules: `crashfrontier/riskneutral/lp.py`, `certificates.py`. Façade:
-`configure_constraints`, `binding_quotes`, `portfolio_bound`.
+At γ = 0 the solver first checks whether the selected bid–ask intervals admit a
+risk-neutral distribution. The constraint mode determines when the program can
+relax those intervals.
+
+`configure_constraints`, `binding_quotes` and `portfolio_bound` call the routines
+in `crashfrontier/riskneutral/lp.py` and `certificates.py`.
 
 ## Finite system
 
@@ -71,16 +75,18 @@ Example: $x\in\{0.8,1.0\}$, $K=0.9$ → $b=(0,0.8,0.9,1.0)$, `n_cells=4`,
 
 ## hard and relaxed
 
-`configure_constraints(problem, settings, mode, budget=None)` first computes
-`minimum_slack`: minimise $\sum w(\xi^-+\xi^+)$. A solver failure returns
-`None`.
+`configure_constraints(problem, settings, mode, budget=None)` first minimises
+$\sum w(\xi^-+\xi^+)$ with `minimum_slack`. It returns `None` only for
+confirmed infeasibility or an insufficient budget. Timeouts, solver errors
+and failed solution checks raise `SolverFailure` and stop `mode="auto"`.
 
 ```mermaid
 flowchart TD
     MS["minimum_slack → δ*"] --> M{"mode"}
     M -->|hard| H["set ξ bounds to 0,0"]
     H --> HF["zero-objective feasibility LP"]
-    HF -->|fail| N["None"]
+    HF -->|infeasible| N["None"]
+    HF -->|inconclusive| E["SolverFailure"]
     HF -->|success| HS["ConstraintSystem mode=hard, budget=0"]
     M -->|relaxed| R{"budget"}
     R -->|None| B["budget = δ* + 1e-10"]
@@ -99,7 +105,10 @@ A single self-contradictory row (`norm_l>norm_u`) is dropped in
 disjoint intervals at the same strike make hard fail and give relaxed
 $\delta^\star>0$ (`test_relaxed_recovers_cross_quote_inconsistency`).
 
-`impose_support_cap(system, B)` appends
+Before computing slack, `build_problem` checks both bounds of each call
+interval at or above $B$. The interval must contain zero within $10^{-10}$.
+This check also applies in relaxed mode. Only redundant quotes are removed.
+`impose_support_cap(system, B)` then appends
 
 $$
 m_J - B z_J \le 0
@@ -111,8 +120,8 @@ with row name `support_cap`. γ=0 does not add it by default.
 
 `solve_lp`: `scipy.optimize.linprog(method="highs-ds")`, primal/dual
 feasibility $10^{-10}$, `time_limit=5`. If `status==4` or the message contains
-`"model_status is Unknown"`, switch to `highs-ipm`. If the fallback also
-fails, return the first result.
+`"model_status is Unknown"`, switch to `highs-ipm`. Use its result on success
+or confirmed infeasibility (status 2). Otherwise retain the original error.
 
 ## Support function
 
@@ -130,7 +139,7 @@ bounds. Failure → `success=False`.
 
 Raw-problem optimum `value = -fun * scale`.
 
-### SciPy dual sign (required reading)
+### SciPy sign convention {#scipy-dual-sign-required-reading}
 
 HiGHS `ineqlin.marginals` / `eqlin.marginals` are **derivatives of the
 minimisation objective with respect to the RHS** $\partial\mathrm{fun}/\partial b$,
@@ -148,8 +157,8 @@ $$
 \mathrm{dual}=-\mathrm{dual}_{\min}\cdot\mathrm{scale}
 $$
 
-`duality_gap=|\mathrm{dual}-\mathrm{value}|`,
-`upper_value=\mathrm{value}+\mathrm{duality\_gap}`. Outer approximations and
+$\texttt{duality_gap}=|\mathrm{dual}-\mathrm{value}|$,
+$\texttt{upper_value}=\mathrm{value}+\mathrm{duality\_gap}$. Outer approximations and
 marginal upper bounds use `upper_value`, so the outer envelope enlarges only.
 
 Hand-check: `test_linprog_marginals_match_hand_example`. Formula check:
@@ -159,8 +168,13 @@ Hand-check: `test_linprog_marginals_match_hand_example`. Formula check:
 Lexicographic: append the equality
 $(u_p p+u_L L)\cdot y=\mathrm{value}$, then maximise the rotated direction
 $(-u_L,u_p)/\mathrm{scale}$ to push a face point to an endpoint. `point`
-comes from the secondary solve (or the primary if that fails).
-$\mathrm{face\_shortfall}=\max(0,\mathrm{value}-u\cdot\mathrm{point})$. Reconstruction
+comes from the secondary solve, falling back to the primary if it fails.
+
+$$
+\mathrm{face\_shortfall}=\max(0,\mathrm{value}-u\cdot\mathrm{point})
+$$
+
+Reconstruction
 oracles use `lexicographic=True`; `binding_quotes` and `marginal_bounds` use
 `False`.
 
@@ -184,7 +198,8 @@ aligns $u=(1,0)$ with `lo[0]`/`hi[0]` at `abs=5e-6`.
 
 `scenario_feasible`: append $p_{\mathrm{target}}\cdot y=p$,
 $L_{\mathrm{target}}\cdot y=L$, zero objective, `_valid_lp_solution` (default
-tolerance $10^{-9}$).
+tolerance $10^{-9}$). Only confirmed infeasibility returns `False`.
+An inconclusive solve raises `SolverFailure`.
 
 ## Interior condition $\eta^\star$
 
@@ -200,29 +215,30 @@ $$
 
 `compute_frontier` `_interior_state`: relaxed → `interior_ok=False`,
 `interior_margin=nan`. Hard also requires every `width_i>0` and
-$\eta^\star>\texttt{interior\_cutoff}$ ($10^{-8}$). A zero-width quote clamps
+$\eta^\star>\mathrm{interior\_cutoff}$ ($10^{-8}$). A zero-width quote clamps
 $\eta^\star$ to 0 (the function forces 0 when `widths<=0`).
 
-This is a diagnostic, not a feasibility switch: `interior_ok=False` still
-computes the frontier.
+The solver reports `interior_ok` as a diagnostic. A value of `False`
+does not prevent calculation of the frontier.
 
 ## Dual certificates
 
-`dual_certificate(system, result)` reads multipliers from the **primary**
-`primary`. Negate the SciPy multipliers and multiply by `scale` to obtain
-weights for the maximisation problem.
+`dual_certificate(system, result)` reads the multipliers from the primary
+solve. Negating the SciPy multipliers and multiplying by `scale` gives
+weights for the maximization problem.
 
-- Ask weight $=\lambda_{\mathrm{displayed}}$; bid weight
-  $=-\lambda_{\mathrm{displayed}}$ (minus sign = sell at the bid). On a hard
-  system this makes
+The ask weight is $\lambda_{\mathrm{displayed}}$ and the bid weight is
+$-\lambda_{\mathrm{displayed}}$. A negative weight represents a sale at
+the bid. Under hard constraints the portfolio cost equals the support value.
 
-  $$
-  \mathrm{cash}+\mathrm{forward}+\sum \mathrm{weight}\cdot\mathrm{norm\_price}
-  $$
+$$
+\mathrm{cash}+\mathrm{forward}+\sum \mathrm{weight}\cdot\mathrm{norm\_price}
+=\mathrm{support\_value}
+$$
 
-  equal `support_value`
-  (`test_dual_certificate_static_cost_matches_support_value`, tolerance
-  $10^{-8}$).
+`test_dual_certificate_static_cost_matches_support_value` checks this
+identity to a tolerance of $10^{-8}$.
+
 - `cash = -scale·ν_0`, `forward = -scale·ν_1` (mass and first-moment
   equalities).
 - Include rows with $|\lambda|>10^{-8}$ or inequality residual $<10^{-8}$.
@@ -233,8 +249,10 @@ weights for the maximisation problem.
   duals; complementarity: $\max|\lambda\odot\mathrm{residual}|$.
 
 `DualCertificate.to_frame()` columns: `kind, label, weight`.
-`binding_quotes` switches to relaxed when hard is infeasible;
-`structural` then contains `slack_budget`, and a warning is logged.
+In `mode="auto"`, `binding_quotes` logs a warning and switches to relaxed
+constraints on confirmed hard infeasibility. An explicit `mode` selects
+the requested system. Relaxed certificates include `slack_budget` in
+`structural`.
 
 The direction is recovered from stationarity by least squares
 (`_direction_over_scale`) and multiplied by scale; it should match the

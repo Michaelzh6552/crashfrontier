@@ -1,14 +1,14 @@
-# Time series: several observation dates
+# Time series {#time-series-several-observation-dates}
 
-`frontier_series` repeats the same specification across observation dates. The script samples 2017 Q1 weekly and, on each date, selects options with about 30 days to expiry. The short run computes two weeks; a full-quarter call follows.
+Track the risk-neutral frontier at weekly intervals in the first quarter of 2017.
+Each calculation uses the expiry closest to 30 days within the specified window.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`. The short run covers the first two sampled weeks. Allow more time for the full quarter.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick dates from `ds.available_dates()`. A full quarter is much slower; the default script runs only the first two sampled weeks.
-
-Save as `time_series_run.py` and run `python time_series_run.py`.
+Save the script as `time_series_run.py` and run `python time_series_run.py`.
 
 ```python
 import os
@@ -96,7 +96,17 @@ table = frontier_series(
 
 `workers>1` calls `ds.spec()` and rebuilds the dataset in child processes; in-memory tables fall back to a single process. File-backed sources can use `workers=2`. `cache_path="outputs/user-guide/time-series-cache.csv"` is a result checkpoint, not the option date-index directory.
 
-`cache_path` and CLI `--resume` reuse a successful row only when its signature matches the inputs that change the result, including the requested date, \(K\), `gamma`, quote set, support cap, and cross-section selection. A row with a non-empty `error` is recomputed. A cache file that has no signature is recomputed rather than reused.
+`cache_path` and CLI `--resume` reuse a successful row only for the same
+requested date, data, and calculation settings. These include \(K\),
+`gamma`, quote set, support cap, cross-section selection, parsing options,
+filters, rates, and the version of the feasibility checks. Rows with errors
+or missing or outdated signatures are recomputed.
+
+For in-memory tables the signature uses the table contents. For files it
+uses the resolved paths and file metadata, including size and nanosecond
+timestamps. This avoids rereading a large option file to compute a hash.
+If your storage system can replace content without changing any of that
+metadata, start a fresh checkpoint. The option date index is separate.
 
 ## How to read the result
 
@@ -114,7 +124,7 @@ frontier_series(ds, dates=None, *, start=None, end=None, freq="W", K=0.9, gamma=
 - `on_error="skip"` writes the failure into `error` and continues; `"raise"` stops immediately.
 - Extra columns: `requested_date`, `error`.
 
-Do **not** add `am_settlement=0` to “align” an older table. The contract nearest 30 days is sometimes SPX morning settlement; forcing the afternoon session changes the sample or fails that date.
+The SPX contract closest to 30 days may settle in the morning. Setting `am_settlement=0` restricts the sample to afternoon contracts and can leave a date without an eligible expiry.
 
 `plot_time_series(table, value="prob"|"loss"|"depth")` puts dates on the horizontal axis. Probability and depth are %. Loss is in basis points (bp): 1 basis point = 0.01 percentage points = 0.0001; 100 bp = 1%. The loss axis spells out “basis points”. Points with a non-empty `error` or NaN depth drop out of that band. The band is light and the midline is the darker line. Optional `overlay=` stacks a series on the right axis.
 
@@ -129,16 +139,16 @@ The script writes `outputs/user-guide/time-series.csv` and `time-series_prob` / 
 
 <div class="cf-example-gallery">
   <figure class="cf-example-figure">
-    <img src="../assets/images/examples/09_time_series_prob.png" alt="Crash-probability time-series bounds" loading="lazy">
-    <figcaption>Weekly γ=0, K=0.90, about 30 days (window 20–45), 2017-01-04 through 2017-01-18. The two-row table above is 2017-01-04 and 2017-01-11 only.</figcaption>
+    <img src="../assets/images/examples/09_time_series_prob.png" width="2214" height="978" alt="Crash-probability time-series bounds" loading="lazy">
+    <figcaption>Weekly probability bounds from 4 to 18 January 2017. Each observation uses K = 0.90, γ = 0 and an expiry close to 30 days. The table above covers the first two dates.</figcaption>
   </figure>
   <figure class="cf-example-figure">
-    <img src="../assets/images/examples/09_time_series_loss.png" alt="Expected crash-loss time-series bounds" loading="lazy">
-    <figcaption>Expected loss in basis points on the same 2017-01-04–2017-01-18 weekly sample. 1 bp = 0.01%.</figcaption>
+    <img src="../assets/images/examples/09_time_series_loss.png" width="2214" height="977" alt="Expected crash-loss time-series bounds" loading="lazy">
+    <figcaption>Weekly expected loss in basis points for the same three dates in January 2017.</figcaption>
   </figure>
   <figure class="cf-example-figure">
-    <img src="../assets/images/examples/09_time_series_depth.png" alt="Conditional-depth time-series bounds" loading="lazy">
-    <figcaption>Conditional depth (%) on the same 2017-01-04–2017-01-18 weekly sample.</figcaption>
+    <img src="../assets/images/examples/09_time_series_depth.png" width="2214" height="978" alt="Conditional-depth time-series bounds" loading="lazy">
+    <figcaption>Weekly conditional depth as a percentage of the forward price, 4–18 January 2017.</figcaption>
   </figure>
 </div>
 

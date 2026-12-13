@@ -1,14 +1,15 @@
-# Select the option cross-section
+# Select a cross-section {#select-the-option-cross-section}
 
-A `CrossSection` is one observation date, one expiry, and one settlement. The script lists available expiries, selects with `expiry`, `days`, or `target_days`, and handles days that carry both AM and PM.
+A cross-section covers one trading date, one expiry and one settlement session.
+Check the available contracts before choosing the expiry, especially when both AM
+and PM options trade.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
-
-Save as `select_cross_section.py` and run `python select_cross_section.py`.
+Save the script as `select_cross_section.py` and run `python select_cross_section.py`.
 
 ```python
 import os
@@ -129,7 +130,7 @@ For one day and one expiry, use `CrossSection.from_quotes`. Required: `date`, `e
 
 For a multi-day panel use `Dataset.from_frames(options, forwards=..., rates=...)`. In-memory tables cannot `spec()`, so `frontier_series(..., workers>1)` falls back to a single process.
 
-The script writes no files. Sample output:
+The script prints the following values.
 
 - `nearest_date("2017-07-04")` → `2017-07-03`
 - All three 14-day selectors agree: `expiry=2017-07-19`, `am_settlement=0`, `F=2431.978815`
@@ -154,6 +155,6 @@ The script writes no files. Sample output:
 - **`Dataset(root)` instead of `from_directory`.** The constructor looks for option tables in that folder only: it does not enter `RAW_DATA/` and does not attach forwards, rates, or spot.
 - **Weekend observation date.** `NoSuchDateError` reports the nearest trading days on either side. Use `nearest_date` and record the change; do not silently rewrite the date.
 - **Every strike looks 1000× too large.** `describe()["strike_scale"]` should be 1000. `from_quotes` defaults to `strike_scale=1.0`; OptionMetrics raw tables must pass 1000, or be divided first.
-- **Date `07/05/2017`.** Default is month/day/year; day-first requires `dayfirst=True`.
+- **Date `07/05/2017`.** If all dates are ambiguous, the default is month/day/year. Use `dayfirst=True` for 7 May.
 - **Applying a `--window` habit to `days=`.** In Python, `window` affects only `target_days`.
 - **The rate series has no observation on or before the quote date.** Raises `ValueError` and mentions `rates=0.0`. `rates=None` is an explicit \(r=0\), not an automatic repair for missing data.

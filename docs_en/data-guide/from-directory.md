@@ -1,11 +1,11 @@
-# `Dataset.from_directory` and the `Dataset(...)` constructor
+# Read a directory {#datasetfrom_directory-and-the-dataset-constructor}
 
-Use `from_directory` when a directory holds options, forwards, rates, and
-spot together. When you already know each path, pass `options`, `forwards`,
-`rates`, and `spot` to the constructor.
+Use `Dataset.from_directory` to identify options, forwards, rates and spot prices
+by their column headers. If you already know each path, pass the files directly to
+`Dataset`.
 
-Point `root` at a folder you already hold. Real-extract scripts should set
-`CRASHFRONTIER_DATA`. See [Market data](../getting-started/data.md).
+Pass the path to your [market data directory](../getting-started/data.md)
+as `root`. The example reads this path from `CRASHFRONTIER_DATA`.
 
 ## Signature
 
@@ -60,7 +60,7 @@ Summary:
 | date alias and a spot-price alias (`close` / `price` / `adj_close` / `spindx` / `level` / `last` / `value`, **not** the column name `spot`) | `spot` |
 | else | `unknown` |
 
-Conflicts within a kind:
+The following rules apply to automatic discovery. Pass `forwards=`, `rates=`, or `spot=` to select an input directly or `None` to disable that lookup.
 
 - Several `forwards`: `SchemaError: multiple forwards tables (...); pass forwards= explicitly`.
 - Both `zero_curve` and `rate_series`, or several tables of the same rate kind: `multiple rate tables; pass rates= explicitly`.
@@ -70,7 +70,7 @@ Conflicts within a kind:
 
 A VIX history file often classifies as `spot` from its header (`CLOSE`) and is then dropped by that filename rule. `test_from_directory_excludes_vix` covers the exclusion.
 
-## Constructor: Dataset is not from_directory {#constructor-dataset-is-not-from_directory}
+## Pass file paths to Dataset {#constructor-dataset-is-not-from_directory}
 
 `options` may be a single path, a list of paths, a directory that **contains
 only option tables**, or a DataFrame.
@@ -115,7 +115,8 @@ info = ds.describe()
 print(info["options"]["kind"], info["options"]["n_dates"])
 print(info["date_format"], info["strike_scale"])
 print(info["forwards"], info["rates"], info["spot"])
-print(info["quote_filter"]["min_volume"], Path(info["cache_dir"]).name)
+cache = info["cache_dir"]
+print(info["quote_filter"]["min_volume"], Path(cache).name if cache else None)
 
 dates = ds.available_dates()
 assert dates[0] == info["options"]["first_date"]
@@ -142,7 +143,7 @@ OptionMetrics IvyDB extracts often have `"%Y-%m-%d"` dates, `strike_scale`
 options CSV larger than the default 512 MiB uses the byte-offset date
 index (`indexed_text`). The first open with no matching cache scans the
 whole text (progress bar over the file); runtime depends on disk and file
-size. When the index already matches `size`/`mtime`, it is reused. Details:
+size. An index that matches the source revision and column settings is reused. Details:
 [large-files.md](large-files.md).
 
 `cross_section` requires `expiry`, `days`, or `target_days`; omitting all three
@@ -152,7 +153,7 @@ On a typical SPX extract, the same Friday can appear twice in `expiries()`
 (PM/`SPXW` and AM/`SPX`); they are not merged. Pin `am_settlement` when
 both hit.
 
-## Mini-directory (no vendor extract)
+## Example with temporary files {#mini-directory-no-vendor-extract}
 
 Shows classification, `RAW_DATA/`, and that the constructor does not attach
 auxiliary tables. Same layout as a pytest `tmp_path` fixture.

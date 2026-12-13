@@ -795,3 +795,23 @@ def test_physical_scenario_check_and_unbounded_cap(gamma: int) -> None:
     )
     assert unbounded.support_cap is None
     assert unbounded.dimension in {1, 2}
+
+
+def test_binding_quotes_matches_each_layer_under_shared_relaxation() -> None:
+    section = _section(_wing_conflict(_quotes()))
+    layers = nested_frontiers(section, THRESHOLD, support_cap=5.0)
+    for layer in layers.values():
+        certificate = binding_quotes(
+            section,
+            layer.K,
+            quote_set=layer.quotes,
+            mode=layer.mode,
+            budget=layer.diagnostics["budget"],
+            full_strike_count=layer.diagnostics["full_strike_count"],
+            support_cap=layer.support_cap,
+        )
+        assert certificate.upper_value == pytest.approx(layer.hi[0], abs=1e-8)
+        assert set(certificate.quote_positions.quote_id) <= set(layer.quotes.quote_id)
+        assert "slack_budget" in set(certificate.structural.constraint)
+    with pytest.raises(InfeasibleCrossSectionError):
+        binding_quotes(section, THRESHOLD, quote_set="put_wing", mode="hard")

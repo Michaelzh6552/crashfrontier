@@ -40,7 +40,13 @@ def main() -> None:
     fronts = nested_frontiers(cs, K)
     panels = plot_frontier_panels(fronts)
     save_figure(panels, f"{OUT_DIR}/plot_frontier_panels")
-    certificate = binding_quotes(cs, K, direction=(1.0, 0.0))
+    wing = fronts["put_wing"]
+    certificate = binding_quotes(
+        cs, wing.K, quote_set=wing.quotes, mode=wing.mode,
+        budget=wing.diagnostics["budget"],
+        full_strike_count=wing.diagnostics["full_strike_count"],
+        support_cap=wing.support_cap,
+    )
     report = plot_report(cs, fronts, certificate=certificate)
     save_figure(report, f"{OUT_DIR}/plot_frontier_report")
     print(fronts["put_wing"].describe())

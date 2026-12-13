@@ -26,13 +26,13 @@ from crashfrontier.config import (
 )
 from crashfrontier.data.dataset import Dataset
 from crashfrontier.data.filters import QuoteFilter
-from crashfrontier.data.index import build_date_index
+from crashfrontier.data.index import INDEX_VERSION, build_date_index, file_revision
 from crashfrontier.data.parse import parse_dates
 from crashfrontier.data.readers import file_kind, peek_columns, sniff_delimiter
-from crashfrontier.data.schema import ColumnMap, normalize_name
+from crashfrontier.data.schema import ColumnMap
 from crashfrontier.data import source as source_mod
 from crashfrontier.data.source import classify_table
-from crashfrontier.errors import CrashFrontierError
+from crashfrontier.errors import CrashFrontierError, SolverFailure
 from crashfrontier.export import write_frontier
 from crashfrontier.data.spot import SpotTable
 from crashfrontier.frontier import (
@@ -279,18 +279,20 @@ def _cmd_index(args: argparse.Namespace) -> int:
         if file_kind(path) != "text":
             logger.info("skipping non-text option file %s", path)
             continue
-        date_column = _date_column_index(path, column_map)
+        date_column, expiry_column = _date_columns(path, column_map)
         delimiter = sniff_delimiter(path)
         index_path = cache_dir / cache_names[path]
         current = (
             _index_file_state(
-                path, index_path, date_column, delimiter, dayfirst=dayfirst
+                path, index_path, date_column, delimiter, dayfirst=dayfirst,
+                expiry_column=expiry_column,
             )
             == "ok"
         )
         if args.force or not current:
             index = build_date_index(
-                path, index_path, date_column=date_column, delimiter=delimiter
+                path, index_path, date_column=date_column, delimiter=delimiter,
+                expiry_column=expiry_column,
             )
             action = "wrote"
         else:
@@ -304,7 +306,7 @@ def _cmd_index(args: argparse.Namespace) -> int:
 
 def _cmd_expiries(args: argparse.Namespace) -> int:
     dataset = _open_dataset(args)
-    stamp = _parse_date(args.date, dayfirst=_dayfirst(args))
+    stamp = _parse_date(args.date, dayfirst=dataset._dayfirst)
     lm_range = _lm_range(args)
     table = dataset.expiries(stamp, lm_range=lm_range)
     display = table.copy()
@@ -346,16 +348,23 @@ def _cmd_frontier(args: argparse.Namespace) -> int:
         print(frontier.describe())
         print()
     if args.layout == "report" and gamma == 0:
-        binding_options = dict(options)
-        binding_options.pop("method", None)
-        binding_options.pop("mode", None)
-        binding_options.pop("p0", None)
-        binding_options.pop("gamma", None)
-        if args.quote_set is not None:
-            binding_options["quote_set"] = args.quote_set
+        from crashfrontier.plotting import _largest_frontier
+
+        layer = _largest_frontier(named)
         certificate = binding_quotes(
-            section, threshold, direction=(1.0, 0.0), **binding_options
+            section,
+            layer.K,
+            direction=(1.0, 0.0),
+            quote_set=layer.quotes,
+            mode=layer.mode,
+            budget=layer.diagnostics["budget"],
+            full_strike_count=layer.diagnostics["full_strike_count"],
+            support_cap=layer.support_cap,
         )
+        if not math.isclose(certificate.upper_value, layer.hi[0], abs_tol=1e-8):
+            raise SolverFailure(
+                f"certificate disagrees with the probability bound for {layer.quote_set}"
+            )
     if args.out:
         from crashfrontier.plotting import plot_frontier_panels, plot_report, save_figure
 
@@ -423,7 +432,7 @@ def _cmd_term(args: argparse.Namespace) -> int:
     if args.export and not args.out:
         raise ValueError("--export requires --out")
     dataset = _open_dataset(args)
-    stamp = _parse_date(args.date, dayfirst=_dayfirst(args))
+    stamp = _parse_date(args.date, dayfirst=dataset._dayfirst)
     options = _compute_options(args)
     table, fronts = term_structure(
         dataset,
@@ -479,14 +488,14 @@ def _cmd_series(args: argparse.Namespace) -> int:
     if args.dates is not None:
         table = frontier_series(
             dataset,
-            _read_dates_file(Path(args.dates), dayfirst=_dayfirst(args)),
+            _read_dates_file(Path(args.dates), dayfirst=dataset._dayfirst),
             **series_kwargs,
         )
     else:
         table = frontier_series(
             dataset,
-            start=_parse_date(args.start, dayfirst=_dayfirst(args)),
-            end=_parse_date(args.end, dayfirst=_dayfirst(args)),
+            start=_parse_date(args.start, dayfirst=dataset._dayfirst),
+            end=_parse_date(args.end, dayfirst=dataset._dayfirst),
             freq=args.freq,
             **series_kwargs,
         )
@@ -622,8 +631,8 @@ def _dataset_kwargs(args: argparse.Namespace) -> dict:
 
 
 def _cross_section(dataset: Dataset, args: argparse.Namespace):
-    stamp = _parse_date(args.date, dayfirst=_dayfirst(args))
-    expiry = None if args.expiry is None else _parse_date(args.expiry, dayfirst=_dayfirst(args))
+    stamp = _parse_date(args.date, dayfirst=dataset._dayfirst)
+    expiry = None if args.expiry is None else _parse_date(args.expiry, dayfirst=dataset._dayfirst)
     days = args.days
     target = args.target
     chosen = sum(value is not None for value in (expiry, days, target))
@@ -746,11 +755,14 @@ def _index_state(args: argparse.Namespace, option_paths: list[Path]) -> str:
     for path in option_paths:
         if file_kind(path) != "text":
             continue
-        date_column = _date_column_index(path, column_map)
+        date_column, expiry_column = _date_columns(path, column_map)
         delimiter = sniff_delimiter(path)
         index_path = cache_dir / cache_names[path]
         states.append(
-            _index_file_state(path, index_path, date_column, delimiter, dayfirst=dayfirst)
+            _index_file_state(
+                path, index_path, date_column, delimiter,
+                dayfirst=dayfirst, expiry_column=expiry_column,
+            )
         )
     if not states:
         return "ok"
@@ -768,6 +780,7 @@ def _index_file_state(
     delimiter: str,
     *,
     dayfirst: bool | None,
+    expiry_column: int | None = None,
 ) -> str:
     if not index_path.is_file():
         return "missing"
@@ -780,6 +793,13 @@ def _index_file_state(
         stored_source = payload["source"]
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return "missing"
+    if (
+        payload.get("version") != INDEX_VERSION
+        or payload.get("revision") != list(file_revision(csv_path))
+    ):
+        return "stale"
+    if expiry_column is not None and payload.get("expiry_column") != expiry_column:
+        return "stale"
     if not _same_resolved_path(stored_source, csv_path):
         return "stale"
     if "dayfirst" in payload and payload["dayfirst"] != dayfirst:
@@ -835,13 +855,11 @@ def _column_overrides(items: list[str]) -> dict[str, str] | None:
     return overrides
 
 
-def _date_column_index(path: Path, column_map: ColumnMap) -> int:
+def _date_columns(path: Path, column_map: ColumnMap) -> tuple[int, int]:
     columns = peek_columns(path)
-    target = normalize_name(column_map.date)
-    for position, name in enumerate(columns):
-        if normalize_name(name) == target:
-            return position
-    raise ValueError(f"date column {column_map.date!r} is not in {path}")
+    date = source_mod._resolve_column(columns, column_map.date)
+    expiry = source_mod._resolve_column(columns, column_map.expiry)
+    return columns.index(date), columns.index(expiry)
 
 
 def _quote_filter(args: argparse.Namespace) -> QuoteFilter:

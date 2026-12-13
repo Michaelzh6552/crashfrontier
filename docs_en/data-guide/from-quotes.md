@@ -1,8 +1,11 @@
-# `CrossSection.from_quotes`
+# One date, one expiry {#crosssectionfrom_quotes}
 
-Use this when you already have **one observation date, one expiry** of option
-quotes and you know the forward (rate and spot are optional). It does not
-scan a directory and does not detect `strike_scale`.
+Use `CrossSection.from_quotes` when the quotes share an observation date and
+expiry and the forward is known. Supply the strike scale explicitly if the prices
+need rescaling.
+
+The rate and spot price are optional. This constructor reads the rows directly and
+skips automatic strike-scale detection.
 
 On the same canonical rows, `from_quotes` and `Dataset.cross_section` should
 produce the same `quotes` (`test_from_quotes_matches_build_cross_section`,
@@ -194,8 +197,8 @@ assert cs.quotes["strike"].tolist() == [90.0]
 print(cs.date, cs.expiry, cs.days)
 ```
 
-2021-07-05 → 2021-07-19, `days==14`. Without `dayfirst=True`,
-`05/07/2021` is read as 7 May (month-day-year).
+The interval from 5 July to 19 July is 14 days. Here the expiry
+`19/07/2021` also establishes day-first order if `dayfirst` is omitted.
 
 ```python
 # do not: pass only overrides
@@ -228,15 +231,12 @@ x log_moneyness norm_bid norm_ask norm_l norm_u role
 - Put: `[norm_l, norm_u] = [norm_bid+1-x, norm_ask+1-x]`.
 - `role`: put and \(x\le 1\) → `otm_put`; call and \(x\ge 1\) → `otm_call`; otherwise `itm` (ATM counts as OTM).
 
-When bid=ask at the same strike and parity holds, put and call share
-`[norm_l, norm_u]` (`test_put_call_parity_matches_when_bid_equals_ask`).
-That is a probe for a wrong forward/discount, not a reason to edit option
-quotes so that parity “holds”.
+At a common strike, a put and call with zero spreads have the same
+`[norm_l, norm_u]` interval if put–call parity holds. A discrepancy can
+indicate an incorrect forward or discount factor.
 
-`from_quotes` accepts any bid/ask. That does not mean you may uncross a book
-by setting `ask = bid`, write fake `volume=1` on zero-volume rows (use
-`QuoteFilter.permissive()` and record the rule), or invent wider/narrower
-quotes after `InfeasibleCrossSectionError`. Infeasibility means **this real
-book** has no compatible measure under the current model. Check
-`filter_report`, `strike_scale`, the forward, and whether AM/PM sit in one
-table; pick another day; or shrink the quote set.
+Preserve the original prices and volumes when investigating rejected rows.
+To include zero-volume quotes, use `QuoteFilter.permissive()` and document
+the filter choice. If the model raises `InfeasibleCrossSectionError`,
+check the filter report, strike scale, forward and settlement session.
+Changing the quote set or date defines a separate calculation.

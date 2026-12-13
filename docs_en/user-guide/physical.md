@@ -1,14 +1,19 @@
-# Physical frontier (γ = 1 and γ = 2)
+# Physical frontier {#physical-frontier-γ--1-and-γ--2}
 
-\(\gamma=1,2\) map the risk-neutral measure to a physical measure with the power-utility kernel \(X^\gamma/\mathbb{E}_{\mathbb{Q}}[X^\gamma]\). The script below computes both physical frontiers on the **2020-03-25, 30-day, PM-settlement** cross-section, with `put_wing` and `support_cap=5`.
+Compare two power-utility models on the same 30-day SPX contracts. Changing γ
+changes the weight each outcome receives under the physical measure.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+The density of the physical measure relative to the risk-neutral measure is
+\(X^\gamma/\mathbb{E}_{\mathbb{Q}}[X^\gamma]\). The example uses γ = 1 and γ = 2
+for the PM-settled contracts quoted on 25 March 2020, with `put_wing` and
+`support_cap=5`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`. Cone programs are slower than the risk-neutral LP.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`. The conic solves can take longer than the risk-neutral linear program.
 
-Save as `physical.py`.
+Save the script as `physical.py` and run `python physical.py`.
 
 ```python
 import os
@@ -116,13 +121,17 @@ On this slice, `F=2477.300494`, `rate=0.0` (the series is 0 that day), 413 quote
 | 1 | SOCP | **`full_otm`** | 5 | **`put_wing` + 5** |
 | 2 | SOCP | **`full_otm`** | 5 | **`put_wing` + 5** |
 
-`compute_frontier(cs, K=0.90, gamma=2)` **does not** switch to the put wing by itself. On 2020-03-25, default `full_otm` + \(B=5\) raises `InfeasibleCrossSectionError` with `quote_set='full_otm'`, `support_cap=5.0`, and `status='infeasible'`. The message mentions retrying `put_wing` or `support_cap=None`; **neither is guaranteed to restore feasibility**.
+The default call `compute_frontier(cs, K=0.90, gamma=2)` uses `full_otm`.
+For the 25 March 2020 sample it raises `InfeasibleCrossSectionError` with
+`quote_set='full_otm'`, `support_cap=5.0` and `status='infeasible'`.
+Using `put_wing` or removing the cap changes the model. Either specification
+may also be infeasible.
 
-\(\gamma=1,2\) have **no** minimum-slack fallback of the risk-neutral kind. Infeasible means there is no feasible measure.
+\(\gamma=1,2\) use hard quote constraints. `InfeasibleCrossSectionError` indicates confirmed infeasibility. If a solver is unavailable and no fallback succeeds, or the result fails numerical checks, `SolverFailure` leaves feasibility unresolved.
 
 ### Sample intervals
 
-Do not compare magnitudes with the 2017 \(p_K,L_K\). Axis labels are \(q_{\gamma,K}\) and \(\ell_{\gamma,K}\).
+The axes show \(q_{\gamma,K}\) and \(\ell_{\gamma,K}\). The 2017 risk-neutral example uses a different date and measure, so the two sets of magnitudes are not directly comparable.
 
 | Setting | n_quotes | Probability | Loss | Depth | status |
 |---|---:|---|---|---|---|
@@ -133,12 +142,12 @@ Both are `mode=socp`, `method=grid`, `dimension=2`. `solver_gap` here is the lar
 
 <div class="cf-example-gallery cf-example-gallery--two">
   <figure class="cf-example-figure">
-    <img src="../assets/images/examples/03_gamma1.png" alt="Physical gamma=1 frontier and conditional-depth panels" loading="lazy">
-    <figcaption>2020-03-25 → 2020-04-24 (30-day PM), γ=1, put wing, \(B=5\). Supply this cross-section yourself.</figcaption>
+    <img src="../assets/images/examples/03_gamma1.png" width="2202" height="967" alt="Physical gamma=1 frontier and conditional-depth panels" loading="lazy">
+    <figcaption>Log utility (γ = 1). The puts traded on 25 March 2020 and settled on the afternoon of 24 April. The support cap is B = 5.</figcaption>
   </figure>
   <figure class="cf-example-figure">
-    <img src="../assets/images/examples/04_gamma2.png" alt="Physical gamma=2 frontier and conditional-depth panels" loading="lazy">
-    <figcaption>Same 2020-03-25 30-day PM cross-section, γ=2, put wing, \(B=5\).</figcaption>
+    <img src="../assets/images/examples/04_gamma2.png" width="2201" height="967" alt="Physical gamma=2 frontier and conditional-depth panels" loading="lazy">
+    <figcaption>Power utility with γ = 2 and B = 5, using the same 30-day puts with PM settlement.</figcaption>
   </figure>
 </div>
 
@@ -161,7 +170,7 @@ can still be complete. `plot_conditional_depth` samples the inner boundary,
 so its shape is a geometric diagnostic rather than a replacement for missing
 endpoints.
 
-Check whether the joint set is complete. If needed, install `crashfrontier[solvers]` and recompute under **the same specification**. If the values remain NaN, write “conditional-depth endpoints uncertified” in the report rather than changing `quote_set`.
+Check whether the joint set is complete. If needed, install `crashfrontier[solvers]` and recompute under **the same specification**. If the values remain NaN, report the depth endpoints as uncertified.
 
 ### Nested calls must pass `sets`
 
@@ -169,7 +178,7 @@ Check whether the joint set is complete. If needed, install `crashfrontier[solve
 
 At \(\gamma>0\), `accumulate_halfplanes` defaults to True: each later layer's outer outline is intersected with the supporting halfplanes of the earlier layers.
 
-`support_cap=None` removes the right-tail upper bound. At \(\gamma=2\), an unbounded right tail can raise \(\mathbb{E}[X^2]\) and push the lower bounds on physical crash probability and loss toward 0. That is a different tail assumption, not a switch for making `full_otm` produce a figure.
+`support_cap=None` removes the right-tail upper bound. At \(\gamma=2\), the model first checks that a probability distribution with mean one satisfies the original quotes. For a feasible panel, an unbounded right tail can raise \(\mathbb{E}[X^2]\) and push the lower bounds on physical crash probability and loss toward 0.
 
 The script writes `outputs/user-guide/physical/gamma2.png` / `.pdf`, `gamma2_nested.png` / `.pdf`, and CSV/JSON for `gamma1_*` / `gamma2_*` / `gamma2_nested_*`. The default `full_otm` block should print `InfeasibleCrossSectionError`.
 

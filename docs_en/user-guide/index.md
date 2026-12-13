@@ -1,38 +1,32 @@
-# Analysis guide
+# User guide {#analysis-guide}
 
-Choose the page by the result you want to produce.
+Start with a single expiry. Once you have a frontier, you can test a scenario,
+compare quote sets or follow the bounds over time.
 
 ## Core frontiers
 
-- [Select a cross-section](select-cross-section.md): inspect dates, expiries,
-  tenors, and AM/PM settlement before solving.
-- [Risk-neutral](risk-neutral.md): compute the \(\gamma=0\) LP frontier.
-- [Physical](physical.md): compute the \(\gamma=1\) or \(\gamma=2\) SOCP
-  frontier.
-- [Quote sets](quote-sets.md): compare `put_pair`, `local_eight`,
-  `put_wing`, and `full_otm`.
+- [Select a cross-section](select-cross-section.md) Pick an expiry and settlement session for a trading date.
+- [Risk-neutral frontier](risk-neutral.md) Bound probability and expected loss with the linear program for γ = 0.
+- [Physical frontier](physical.md) Compare the power-utility models for γ = 1 and γ = 2.
+- [Quote sets](quote-sets.md) Measure how the bounds change as you add strikes and calls.
 
 ## Diagnostics and reporting
 
-- [Report](reports.md): assemble quotes, frontiers, depth, and certificates.
-- [Scenario](scenario.md): test whether one probability-loss pair remains
-  admissible.
-- [Export](results-export.md): write CSV and JSON and interpret their units.
-- [Troubleshooting](troubleshooting.md): distinguish data, feasibility, and
-  solver failures.
+- [Figures and reports](reports.md) Plot the quotes, frontier, conditional depth and dual certificate.
+- [Scenario checks](scenario.md) Test a proposed probability and loss against the observed prices.
+- [Export results](results-export.md) Save the tables and convert the units for publication.
+- [Troubleshooting](troubleshooting.md) Identify data errors, infeasible models and solver failures.
 
 ## Profiles and series
 
-- [Term structure](term-structure.md): compare expiry tenors on one date.
-- [Threshold profile](threshold-profile.md): vary the crash threshold \(K\).
-- [Time series](time-series.md): repeat the frontier over observation dates.
+- [Term structure](term-structure.md) Compare several expiries on one trading date.
+- [Threshold profile](threshold-profile.md) Vary the threshold while holding the quotes fixed.
+- [Time series](time-series.md) Track the same specification across trading dates.
 
 ## Output convention
 
-The first figure is fully synthetic and reproducible from its listing.
-Historical SPX tables and figures in the analysis pages are sample outputs.
-Their purpose is to show schemas, units, and chart
-interpretation; run the same code on your own cross-sections for empirical
-results.
+The [first example](../getting-started/first-frontier.md) generates its own
+put quotes. To reproduce the historical SPX figures, you need a market
+data extract covering the dates and contracts shown.
 
 Data preparation and vendor fields are covered in [Market data](../getting-started/data.md).

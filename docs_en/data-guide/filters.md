@@ -1,9 +1,11 @@
-# `QuoteFilter` and the filter report
+# Quote filters {#quotefilter-and-the-filter-report}
 
-The quote filter is a `frozen` dataclass. The default is `QuoteFilter()`,
-which equals `QuoteFilter.default()`. `QuoteFilter.permissive()` changes
-**only** `min_volume` to `0.0`; everything else is unchanged
-(`test_default_and_permissive_filters`).
+The filter report counts the quotes removed by each rule. Compare it with the
+original table to see why a strike or an expiry disappeared.
+
+`QuoteFilter` is a frozen dataclass. `QuoteFilter()` and `QuoteFilter.default()`
+use the same settings. `QuoteFilter.permissive()` lowers `min_volume` to `0.0` and
+leaves every other rule in place.
 
 ```python
 QuoteFilter(

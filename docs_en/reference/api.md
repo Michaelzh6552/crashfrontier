@@ -1,12 +1,12 @@
 # Python API
 
-`import crashfrontier` re-exports the names below, matching
-`crashfrontier.__all__`. Internal helpers are omitted.
+Import the public classes and functions directly from `crashfrontier`. The list
+below follows `crashfrontier.__all__`.
 
-Schemas and status tokens: [results](results.md). Exception types:
-[exceptions](errors.md). Solver dataclasses: [configuration](configuration.md).
-CLI flags: [command-line appendix](cli.md). File formats:
-[data guide](../data-guide/index.md).
+See [Results](results.md) for the output fields, [Exceptions](errors.md) for
+errors and [Configuration](configuration.md) for solver settings. The
+[command line](cli.md) and [data guide](../data-guide/index.md) cover
+command options and file formats.
 
 ```python
 from crashfrontier import (
@@ -24,7 +24,7 @@ from crashfrontier import (
 
 ## Version {#version}
 
-`crashfrontier.__version__` is the string `"0.1.0"`.
+`crashfrontier.__version__` is the string `"0.1.1"`.
 
 !!! warning "Not package-root names"
     Import `DualCertificate` from `crashfrontier.riskneutral`. Import
@@ -85,17 +85,17 @@ Dataset(
 |---|---|---|
 | `forwards` / `rates` / `spot` | `None` | Path, frame, or (rates) a numeric constant |
 | `strike_scale` | `"auto"` | `"auto"` or a positive number. `auto` chooses among `1, 10, 100, 1000` so the median strike is close to a reference price (forward table, then `forward_price` column, then spot). With no reference and median strike `> 1e5`, scale `1000` is used |
-| `rate_unit` | `"percent"` | File/frame values are divided by 100. A numeric `rates=0.02` is already decimal and **ignores** this |
-| `forward_sources` | `("table", "column", "parity")` | First finite value wins. Unknown names raise `SchemaError` |
+| `rate_unit` | `"percent"` | Applies to ordinary rate series. Zero curves with a `days` column always use percent. Numeric constants such as `rates=0.02` are decimal |
+| `forward_sources` | `("table", "column", "parity")` | First positive finite value wins. Unknown names raise `SchemaError` |
 | `memory_limit` | `512 * 1024 * 1024` | Large text files use a date-byte index under `cache_dir` |
-| `dayfirst` | `None` | `True` prefers day/month/year on ambiguous dates |
+| `dayfirst` | `None` | `True` prefers day/month/year. By default the reader infers the order from observation dates and expiries across the option files |
 
 `rates=None` uses a zero rate (`rate_source="zero"`) and logs a warning on
 first use. `rates=True`/`False` raises `SchemaError`.
 
 | Method | Signature / role | Raises |
 |---|---|---|
-| `from_directory(root, **kwargs)` | Classify one-level files under `root` and optional `RAW_DATA/`. Unrecognized tables are ignored. A filename containing `vix` or `vx` is not treated as spot | `SchemaError` if `root` is not a directory, no option tables, or several forwards/rates/spot files |
+| `from_directory(root, **kwargs)` | Classify one-level files under `root` and optional `RAW_DATA/`. Unrecognized tables are ignored. A filename containing `vix` or `vx` is not treated as spot | `SchemaError` if `root` is not a directory, no option tables, or ambiguous auxiliary tables without explicit `forwards=`, `rates=`, or `spot=` overrides |
 | `from_frames(options, *, forwards=None, rates=None, spot=None, **kwargs)` | In-memory tables | Same as the constructor |
 | `from_spec(spec)` | Rebuild a file-backed dataset | Same as the constructor |
 | `spec()` → `dict` | JSON-serializable constructor args, including the **resolved** `strike_scale` | `ValueError` if any input was a `DataFrame` |
@@ -235,10 +235,10 @@ compute_frontier(
 
 | Parameter | Default | Behavior |
 |---|---|---|
-| `gamma` | `0` | `0` risk-neutral LP; `1` / `2` physical SOCP. Other values raise `ValueError` |
+| `gamma` | `0` | `0` selects the risk-neutral LP. `1` and `2` select the physical SOCPs. Fractional values such as `0.5` raise `ValueError` |
 | `quote_set` | `None` | `None` → `put_wing` (`gamma=0`) or `full_otm` (`gamma>0`). A `DataFrame` is stored as `"custom"` |
 | `design` | `None` | `None` → `riskneutral` (`gamma=0`) or `physical`. Risk-neutral names: `put_pair`, `local_eight`, `put_wing`, `full_panel`. Physical adds `full_otm`. The risk-neutral pair uses the nearest puts at-or-below / at-or-above \(K\); the physical pair uses distinct strikes strictly below / above \(K\). Unknown name/design raises `ValueError` |
-| `support_cap` | `"auto"` | `"auto"` → `5.0` if `gamma>0`, unbounded if `gamma=0`. `None` / `"none"` / `"null"` / `"unbounded"` / non-finite → unbounded. At `gamma>0` a finite cap must exceed `max(1, K)` |
+| `support_cap` | `"auto"` | `"auto"` → `5.0` if `gamma>0`, unbounded if `gamma=0`. `None` / `"none"` / `"null"` / `"unbounded"` / non-finite → unbounded. Every finite cap must exceed `max(1, K)` |
 | `mode` | `"auto"` | `gamma=0` only. `auto` tries hard constraints, then the minimum slack budget `δ* + 1e-10` and logs a warning. `hard` does not fall back. `relaxed` with `budget < δ*` fails |
 | `method` | `"auto"` | `"auto"` → hull (`gamma=0`) or grid (`gamma>0`). A marginal width `≤ 1e-10` (see `LPSettings.degenerate_tolerance`) yields `method="degenerate"`, area `0`, and undefined (`NaN`) `area_ratio` |
 | `p0` | `1e-4` | Transformed-area / depth-boundary floor |
@@ -252,11 +252,15 @@ distinct quote strikes (`ValueError`).
 Raises `InfeasibleCrossSectionError` (fields `date`, `expiry`, `quote_set`,
 `gamma`, `support_cap`, `status`) when no measure exists. `gamma>0` has no
 slack fallback; the message may mention `put_wing` or `support_cap=None`.
-Raises `SolverFailure` on a failed support solve. A physical depth-enclosure
-discrepancy leaves the joint frontier intact and can set the public depth
-endpoints to NaN. A finite risk-neutral support cap that empties the feasible
-set raises `InfeasibleCrossSectionError`; another axis-bound LP
-failure can still raise `RuntimeError` (`marginal support failed`).
+Quotes at or above a finite cap must allow a normalized call price of zero.
+An incompatible quote raises `InfeasibleCrossSectionError` at `gamma=0`
+and `ValueError` at `gamma>0`. Unbounded `gamma=2` first checks the original
+quote constraints with unit mass and mean.
+
+An inconclusive feasibility check or failed support solve raises `SolverFailure`.
+A physical depth-enclosure discrepancy leaves the joint frontier intact
+and can set the public depth
+endpoints to NaN.
 
 ### Frontier
 
@@ -346,7 +350,8 @@ portfolio_bound(
 
 Normalized price interval `(-h(-u), h(u))` for
 `u_p 1{X≤K} + u_L (K-X)^+`. Defined only for `gamma=0` (`ValueError`
-otherwise). Support failure raises `RuntimeError`, not `SolverFailure`.
+otherwise). Support failure raises `SolverFailure` and remains catchable
+as `RuntimeError`.
 
 ### binding_quotes
 
@@ -362,16 +367,20 @@ binding_quotes(
 ```
 
 Static super-replicating certificate in a raw `(prob, loss)` direction.
-`gamma` must be `0`. Constraint mode is always `"auto"` (`mode` in
-`kwargs` is ignored). If the hard system is infeasible, the slack system is
-used and a warning is logged. Support failure raises `SolverFailure`.
+`gamma` must be `0`. The default `mode="auto"` relaxes constraints only
+after confirmed hard infeasibility. To certify a nested layer, pass its
+`quotes` as `quote_set`, its `mode` and `support_cap`, and the `budget`
+and `full_strike_count` in its diagnostics. See the [report example](../user-guide/reports.md).
+Support failure raises `SolverFailure`.
 Import the type: `from crashfrontier.riskneutral import DualCertificate`.
 Fields and `to_frame()`: [results](results.md#certificate).
 
 ## Batch computation {#series}
 
-`term_structure` and `threshold_profile` never abort: a failed tenor or
-threshold becomes an `error` cell (`CrashFrontierError` or `ValueError`).
+All batch functions validate `gamma` before processing rows or reusing a
+checkpoint. Invalid values raise `ValueError` even with `on_error="skip"`.
+For individual tenors or thresholds, `term_structure` and `threshold_profile`
+record `CrashFrontierError` and `ValueError` in the `error` column.
 `frontier_series` does the same when `on_error="skip"`.
 
 ### term_structure

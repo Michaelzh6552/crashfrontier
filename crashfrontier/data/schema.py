@@ -7,10 +7,12 @@ from dataclasses import dataclass
 import pandas as pd
 
 from crashfrontier.data.parse import (
+    infer_dayfirst,
     parse_cp_flag,
     parse_dates,
     parse_numeric,
     parse_settlement,
+    positive_number,
 )
 from crashfrontier.errors import SchemaError
 
@@ -223,9 +225,11 @@ def canonicalize(
     cp_values: dict[str, str] | None,
 ) -> pd.DataFrame:
     """Rename, parse, and coerce a raw option table onto the canonical schema."""
+    strike_scale = positive_number(strike_scale, "strike_scale")
     selected = raw.loc[:, column_map.usecols()].copy()
     selected = selected.rename(columns=column_map.rename_map())
 
+    dayfirst = infer_dayfirst(selected["date"], selected["expiry"], dayfirst=dayfirst)
     frame = pd.DataFrame(index=selected.index)
     frame["date"] = parse_dates(selected["date"], dayfirst=dayfirst)
     frame["expiry"] = parse_dates(selected["expiry"], dayfirst=dayfirst)

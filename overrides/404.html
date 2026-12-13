@@ -1,0 +1,16 @@
+{% extends "main.html" %}
+
+{% block htmltitle %}
+  <title>Page not found — Crash Frontier</title>
+{% endblock %}
+
+{% block content %}
+  <div class="cf-doc-body">
+    <h1>Page not found</h1>
+    <p>Check the address or search the documentation for a function or topic.</p>
+    <nav class="cf-not-found__links" aria-label="Continue reading">
+      <a class="cf-not-found__primary" href="{{ 'index.html' | url }}">Home <span aria-hidden="true">→</span></a>
+      <a href="{{ 'getting-started/first-frontier.html' | url }}">Plot your first frontier <span aria-hidden="true">→</span></a>
+    </nav>
+  </div>
+{% endblock %}

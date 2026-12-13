@@ -130,22 +130,28 @@ interface.
   [*The Risk-Neutral Crash Frontier: Sharp Joint Bounds on Crash Probability and Conditional Depth from Option Bid-Ask Quotes*](https://arxiv.org/abs/2607.25353),
   arXiv:2607.25353.
 - Jirong Zhuang,
-  [*The Physical Crash Frontier: What Finite Option Quotes Can and Cannot Reveal*](https://arxiv.org/abs/2608.23274),
-  arXiv:2608.23274.
+  [*The Physical Crash Frontier: What Finite Option Quotes Can and Cannot Reveal*](https://doi.org/10.1016/j.frl.2026.111165),
+  *Finance Research Letters* 115 (2027), 111165.
+  [arXiv preprint](https://arxiv.org/abs/2608.23274): 2608.23274.
 
 ## Documentation
 
-In a source checkout, documentation lives in `docs_en/`. The API and CLI
-references are `docs_en/reference/api.md` and `docs_en/reference/cli.md`;
-troubleshooting is `docs_en/user-guide/troubleshooting.md`. The prebuilt
-offline site is `site_en/index.html`.
+The documentation sources live in `docs_en/`. Start with the
+API reference in `docs_en/reference/api.md`, the CLI reference in
+`docs_en/reference/cli.md`, or `docs_en/user-guide/troubleshooting.md`.
 
-Build the site from the repository root:
+From a fresh checkout, install the documentation dependencies and build
+the online site in `site/`.
 
 ```bash
 python -m pip install -r docs_en/requirements.txt
 python -m mkdocs build --strict
 ```
+
+For an offline copy, run `python -m mkdocs build --strict -f mkdocs.offline.yml`
+or `npm run build:offline`. Keep the entire `site_en/` directory together and
+open `site_en/index.html` in a browser. Fonts, equations, diagrams, and
+search work locally. Both output directories are excluded from Git.
 
 ## License
 

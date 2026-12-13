@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block fonts %}
+  {# file:// pages load fonts through @font-face without a CORS preload. #}
+  {% if config.site_url %}
+    <link rel="preload" as="font" type="font/woff2" href="{{ 'assets/fonts/archivo-normal.woff2' | url }}" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="{{ 'assets/fonts/fraunces-normal.woff2' | url }}" crossorigin>
+    {% if page and page.is_homepage %}
+      <link rel="preload" as="font" type="font/woff2" href="{{ 'assets/fonts/fraunces-italic.woff2' | url }}" crossorigin>
+    {% endif %}
+  {% endif %}
+{% endblock %}
+
+{% block extrahead %}
+  <meta name="theme-color" content="#081321">
+  <style>html { background: #081321; color-scheme: dark; }</style>
+{% endblock %}
+
+{% block content %}
+  {% if page and not page.is_homepage and page.content.lstrip().startswith('<h1') %}
+    {% include "partials/guide.html" %}
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  {% if page and page.is_homepage %}
+    <script src="{{ 'javascripts/editorial.js' | url }}" defer></script>
+  {% elif page %}
+    <script src="{{ 'javascripts/documentary.js' | url }}" defer></script>
+  {% endif %}
+  {% if page and 'class="arithmatex"' in page.content %}
+    <script src="{{ 'assets/vendor/mathjax-3.2.2.js' | url }}" defer></script>
+  {% endif %}
+  {% if page and '<pre class="cf-mermaid"' in page.content %}
+    <script src="{{ 'assets/vendor/mermaid-11.12.0.min.js' | url }}" defer></script>
+    <script src="{{ 'javascripts/mermaid.js' | url }}" defer></script>
+  {% endif %}
+{% endblock %}

@@ -41,7 +41,13 @@ def main() -> None:
     ds = Dataset.from_directory(_data_root())
     cs = ds.cross_section(DATE, target_days=TARGET_DAYS, window=WINDOW)
     fronts = nested_frontiers(cs, K, sets=SETS, gamma=0)
-    certificate = binding_quotes(cs, K, direction=(1.0, 0.0))
+    wing = fronts[SETS[-1]]
+    certificate = binding_quotes(
+        cs, wing.K, quote_set=wing.quotes, mode=wing.mode,
+        budget=wing.diagnostics["budget"],
+        full_strike_count=wing.diagnostics["full_strike_count"],
+        support_cap=wing.support_cap,
+    )
 
     print(fronts["put_wing"].describe())
     print(certificate.to_frame().head().to_string(index=False))

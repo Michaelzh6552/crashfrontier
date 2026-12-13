@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -12,8 +11,13 @@ from typing import Protocol, runtime_checkable
 import pandas as pd
 
 from crashfrontier.config import DEFAULT_MEMORY_LIMIT
-from crashfrontier.data.index import load_date_index, read_rows_by_ranges
-from crashfrontier.data.parse import parse_dates
+from crashfrontier.data.index import (
+    file_revision,
+    load_date_index,
+    read_rows_by_ranges,
+    write_json_index,
+)
+from crashfrontier.data.parse import infer_dayfirst, parse_dates
 from crashfrontier.data.readers import file_kind, iter_table, peek_columns, read_table, sniff_delimiter
 from crashfrontier.data.schema import ALIASES, ColumnMap, normalize_name
 from crashfrontier.errors import NoSuchDateError, SchemaError
@@ -35,13 +39,12 @@ _FORWARD_ALIASES = ("forwardprice", "forward_price", "forward", "fwd", "fwd_pric
 _ZERO_RATE_ALIASES = ("rate", "zero_rate", "yield", "zero")
 _SPOT_PRICE_ALIASES = ("close", "price", "adj_close", "adjclose", "spindx", "level", "last", "value")
 _RATE_SERIES_VALUE_ALIASES = ("rate", "yield", "tbill", "riskfree", "rf", "value")
-_MTIME_ABS_TOL = 1e-6
-_DATE_HELPER = "_date"
 
 
 @runtime_checkable
 class OptionSource(Protocol):
     columns: list[str]
+    dayfirst: bool | None
 
     def dates(self) -> list[pd.Timestamp]: ...
 
@@ -62,18 +65,20 @@ class FrameSource:
     ) -> None:
         self.columns = [str(column) for column in frame.columns]
         self._column_map = column_map
-        self._dayfirst = dayfirst
+        self.dayfirst = infer_dayfirst(
+            frame[column_map.date], frame[column_map.expiry], dayfirst=dayfirst
+        )
         self._frame = frame.copy()
-        self._frame[_DATE_HELPER] = parse_dates(self._frame[column_map.date], dayfirst=dayfirst)
-        unique = self._frame[_DATE_HELPER].dropna().unique()
+        self._parsed_dates = parse_dates(frame[column_map.date], dayfirst=self.dayfirst)
+        unique = self._parsed_dates.dropna().unique()
         self._dates = sorted(pd.Timestamp(stamp).normalize() for stamp in unique)
 
     def dates(self) -> list[pd.Timestamp]:
         return list(self._dates)
 
     def rows(self, date: pd.Timestamp) -> pd.DataFrame:
-        stamp = _coerce_timestamp(date, dayfirst=self._dayfirst)
-        matched = self._frame.loc[self._frame[_DATE_HELPER].eq(stamp), self.columns]
+        stamp = _coerce_timestamp(date, dayfirst=self.dayfirst)
+        matched = self._frame.loc[self._parsed_dates.eq(stamp), self.columns]
         if matched.empty:
             raise _no_such_date(stamp, self._dates)
         return matched.copy()
@@ -95,16 +100,24 @@ class ParquetSource:
     ) -> None:
         self._paths = [Path(path) for path in paths]
         self._column_map = column_map
-        self._dayfirst = dayfirst
         self._memory_limit = memory_limit
         self.columns = peek_columns(self._paths[0])
         self._raw_by_file: dict[Path, dict[pd.Timestamp, list[object]]] = {}
         self._date_col_by_file: dict[Path, str] = {}
         dates: set[pd.Timestamp] = set()
+        raw_dates: dict[Path, pd.Series] = {}
+        expiry_keys: set = set()
         for path in self._paths:
-            date_col = _resolve_column(peek_columns(path), column_map.date)
-            raw = pd.read_parquet(path, columns=[date_col])[date_col]
-            parsed = parse_dates(raw, dayfirst=dayfirst)
+            columns = peek_columns(path)
+            date_col = _resolve_column(columns, column_map.date)
+            expiry_col = _resolve_column(columns, column_map.expiry)
+            fields = pd.read_parquet(path, columns=[date_col, expiry_col])
+            raw_dates[path] = fields[date_col].drop_duplicates()
+            expiry_keys.update(fields[expiry_col].dropna().unique())
+            self._date_col_by_file[path] = date_col
+        self.dayfirst = infer_dayfirst(*raw_dates.values(), expiry_keys, dayfirst=dayfirst)
+        for path, raw in raw_dates.items():
+            parsed = parse_dates(raw, dayfirst=self.dayfirst)
             mapping: dict[pd.Timestamp, list[object]] = {}
             for stamp, value in zip(parsed, raw, strict=False):
                 if pd.isna(stamp):
@@ -116,14 +129,13 @@ class ParquetSource:
                     bucket.append(token)
                 dates.add(key)
             self._raw_by_file[path] = mapping
-            self._date_col_by_file[path] = date_col
         self._dates = sorted(dates)
 
     def dates(self) -> list[pd.Timestamp]:
         return list(self._dates)
 
     def rows(self, date: pd.Timestamp) -> pd.DataFrame:
-        stamp = _coerce_timestamp(date, dayfirst=self._dayfirst)
+        stamp = _coerce_timestamp(date, dayfirst=self.dayfirst)
         frames: list[pd.DataFrame] = []
         for path in self._paths:
             raw_values = self._raw_by_file[path].get(stamp)
@@ -143,7 +155,7 @@ class ParquetSource:
             "kind": "parquet",
             "paths": [str(path) for path in self._paths],
             "column_map": asdict(self._column_map),
-            "dayfirst": self._dayfirst,
+            "dayfirst": self.dayfirst,
             "memory_limit": self._memory_limit,
         }
 
@@ -164,7 +176,6 @@ class ChunkScanSource:
         self._column_map = column_map
         self._cache_dir = Path(cache_dir)
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        self._dayfirst = dayfirst
         self._memory_limit = memory_limit
         self.columns = peek_columns(self._paths[0])
         self._dates_by_file: dict[Path, set[pd.Timestamp]] = {}
@@ -174,13 +185,20 @@ class ChunkScanSource:
         )
         dates: set[pd.Timestamp] = set()
         cache_names = _cache_filenames(self._paths, "dates.json")
+        raw_dates: dict[Path, list[str]] = {}
+        expiry_keys: set[str] = set()
         for path in self._paths:
-            found = _load_or_scan_dates(
+            raw_dates[path], expiries = _load_or_scan_dates(
                 path,
                 column_map=column_map,
                 cache_path=self._cache_dir / cache_names[path],
                 dayfirst=dayfirst,
             )
+            expiry_keys.update(expiries)
+        self.dayfirst = infer_dayfirst(*raw_dates.values(), expiry_keys, dayfirst=dayfirst)
+        for path, values in raw_dates.items():
+            parsed = parse_dates(pd.Series(values), dayfirst=self.dayfirst)
+            found = {pd.Timestamp(item) for item in parsed.dropna()}
             self._dates_by_file[path] = found
             dates.update(found)
         self._dates = sorted(dates)
@@ -189,14 +207,14 @@ class ChunkScanSource:
         return list(self._dates)
 
     def rows(self, date: pd.Timestamp) -> pd.DataFrame:
-        stamp = _coerce_timestamp(date, dayfirst=self._dayfirst)
+        stamp = _coerce_timestamp(date, dayfirst=self.dayfirst)
         frames: list[pd.DataFrame] = []
         for path in self._paths:
             if stamp not in self._dates_by_file[path]:
                 continue
             date_col = _resolve_column(peek_columns(path), self._column_map.date)
             for chunk in iter_table(path):
-                parsed = parse_dates(chunk[date_col], dayfirst=self._dayfirst)
+                parsed = parse_dates(chunk[date_col], dayfirst=self.dayfirst)
                 hit = chunk.loc[parsed.eq(stamp)]
                 if not hit.empty:
                     frames.append(_align_frame(hit, self.columns))
@@ -210,7 +228,7 @@ class ChunkScanSource:
             "paths": [str(path) for path in self._paths],
             "cache_dir": str(self._cache_dir),
             "column_map": asdict(self._column_map),
-            "dayfirst": self._dayfirst,
+            "dayfirst": self.dayfirst,
             "memory_limit": self._memory_limit,
         }
 
@@ -231,12 +249,12 @@ class IndexedTextSource:
         self._column_map = column_map
         self._cache_dir = Path(cache_dir)
         self._cache_dir.mkdir(parents=True, exist_ok=True)
-        self._dayfirst = dayfirst
         self._memory_limit = memory_limit
         self.columns = peek_columns(self._paths[0])
         self._indexes = {}
         owners: list[tuple[Path, str]] = []
         keys: list[str] = []
+        expiry_keys: set[str] = set()
         cache_names = _cache_filenames(self._paths, "index.json")
         for path in self._paths:
             columns = peek_columns(path)
@@ -245,15 +263,21 @@ class IndexedTextSource:
             delimiter = sniff_delimiter(path)
             index_path = self._cache_dir / cache_names[path]
             index = load_date_index(
-                path, index_path, date_column=date_column, delimiter=delimiter
+                path,
+                index_path,
+                date_column=date_column,
+                delimiter=delimiter,
+                expiry_column=columns.index(_resolve_column(columns, column_map.expiry)),
             )
+            expiry_keys.update(index.expiry_keys)
             self._indexes[path] = index
             for key in index.ranges:
                 owners.append((path, key))
                 keys.append(key)
         mapping: dict[pd.Timestamp, list[tuple[Path, str]]] = {}
+        self.dayfirst = infer_dayfirst(keys, expiry_keys, dayfirst=dayfirst)
         if keys:
-            parsed = parse_dates(pd.Series(keys), dayfirst=dayfirst)
+            parsed = parse_dates(pd.Series(keys), dayfirst=self.dayfirst)
             for stamp, owner in zip(parsed, owners, strict=False):
                 if pd.isna(stamp):
                     continue
@@ -265,7 +289,7 @@ class IndexedTextSource:
         return list(self._dates)
 
     def rows(self, date: pd.Timestamp) -> pd.DataFrame:
-        stamp = _coerce_timestamp(date, dayfirst=self._dayfirst)
+        stamp = _coerce_timestamp(date, dayfirst=self.dayfirst)
         owners = self._map.get(stamp)
         if not owners:
             raise _no_such_date(stamp, self._dates)
@@ -281,7 +305,7 @@ class IndexedTextSource:
             "paths": [str(path) for path in self._paths],
             "cache_dir": str(self._cache_dir),
             "column_map": asdict(self._column_map),
-            "dayfirst": self._dayfirst,
+            "dayfirst": self.dayfirst,
             "memory_limit": self._memory_limit,
         }
 
@@ -496,13 +520,11 @@ def _parquet_filter_value(value):
     return value
 
 
-def _stat(path: Path) -> tuple[int, float]:
-    info = Path(path).stat()
-    return int(info.st_size), float(info.st_mtime)
-
-
-def _mtime_matches(stored: float, actual: float) -> bool:
-    return math.isclose(stored, actual, rel_tol=0.0, abs_tol=_MTIME_ABS_TOL)
+def _date_keys(values: pd.Series) -> set[str]:
+    unique = values.dropna().drop_duplicates()
+    if pd.api.types.is_datetime64_any_dtype(unique):
+        return set(unique.dt.strftime("%Y-%m-%d"))
+    return set(unique.astype(str))
 
 
 def _load_or_scan_dates(
@@ -511,54 +533,37 @@ def _load_or_scan_dates(
     column_map: ColumnMap,
     cache_path: Path,
     dayfirst: bool | None,
-) -> set[pd.Timestamp]:
-    source = str(path.resolve())
-    size, mtime = _stat(path)
+) -> tuple[list[str], list[str]]:
+    columns = peek_columns(path)
+    date_col = _resolve_column(columns, column_map.date)
+    expiry_col = _resolve_column(columns, column_map.expiry)
+    revision = file_revision(path)
+    metadata = {
+        "source": str(path.resolve()),
+        "revision": list(revision),
+        "size": revision[0],
+        "mtime": path.stat().st_mtime,
+        "dayfirst": dayfirst,
+        "date_column": date_col,
+        "expiry_column": expiry_col,
+    }
     if cache_path.is_file():
         try:
             payload = json.loads(cache_path.read_text(encoding="utf-8"))
-            if _dates_cache_current(
-                payload, source=source, size=size, mtime=mtime, dayfirst=dayfirst
-            ):
-                return {pd.Timestamp(item).normalize() for item in payload["dates"]}
+            if isinstance(payload, dict) and all(payload.get(k) == v for k, v in metadata.items()):
+                return payload["dates"], payload["expiries"]
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError):
             pass
-    date_col = _resolve_column(peek_columns(path), column_map.date)
-    found: set[pd.Timestamp] = set()
-    for chunk in iter_table(path, usecols=[date_col]):
-        parsed = parse_dates(chunk[date_col], dayfirst=dayfirst)
-        for stamp in parsed.dropna():
-            found.add(pd.Timestamp(stamp).normalize())
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "source": source,
-        "size": size,
-        "mtime": mtime,
-        "dayfirst": dayfirst,
-        "dates": [stamp.strftime("%Y-%m-%d") for stamp in sorted(found)],
-    }
-    tmp_path = cache_path.with_name(cache_path.name + ".tmp")
-    tmp_path.write_text(json.dumps(payload), encoding="utf-8")
-    tmp_path.replace(cache_path)
-    return found
-
-
-def _dates_cache_current(
-    payload: object,
-    *,
-    source: str,
-    size: int,
-    mtime: float,
-    dayfirst: bool | None,
-) -> bool:
-    if not isinstance(payload, dict) or "dayfirst" not in payload or "source" not in payload:
-        return False
-    return (
-        _same_resolved_path(payload["source"], source)
-        and int(payload["size"]) == size
-        and _mtime_matches(float(payload["mtime"]), mtime)
-        and payload["dayfirst"] == dayfirst
-    )
+    dates: set[str] = set()
+    expiries: set[str] = set()
+    for chunk in iter_table(path, usecols=[date_col, expiry_col]):
+        dates.update(_date_keys(chunk[date_col]))
+        expiries.update(_date_keys(chunk[expiry_col]))
+    if file_revision(path) != revision:
+        raise SchemaError(f"option file changed while scanning: {path}")
+    payload = dict(metadata, dates=sorted(dates), expiries=sorted(expiries))
+    write_json_index(cache_path, payload)
+    return payload["dates"], payload["expiries"]
 
 
 def _cache_filenames(paths: Sequence[Path], suffix: str) -> dict[Path, str]:
@@ -582,10 +587,3 @@ def _cache_filename(path: Path, suffix: str, *, shared_stem: bool) -> str:
 def _resolved_path_token(path: Path) -> str:
     canonical = str(Path(path).resolve()).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()[:12]
-
-
-def _same_resolved_path(stored: object, path: Path | str) -> bool:
-    try:
-        return Path(str(stored)).resolve() == Path(path).resolve()
-    except (OSError, RuntimeError, TypeError, ValueError):
-        return False

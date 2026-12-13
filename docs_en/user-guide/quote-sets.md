@@ -1,14 +1,18 @@
-# Quote sets: put_pair / local_eight / put_wing / full_otm
+# Quote sets {#quote-sets-put_pair--local_eight--put_wing--full_otm}
 
-The quote set chooses which bid–ask prices enter the program, and therefore which identification problem is solved. The script below compares `put_pair`, `local_eight`, and `put_wing` on the same cross-section, and documents `full_otm` in the physical model.
+How much do additional strikes tell us about crash risk? Hold the date and expiry
+fixed and compare the bounds from two puts, eight nearby strikes and the full put
+wing.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+The risk-neutral calculation uses `put_pair`, `local_eight` and `put_wing`. The
+physical model also allows `full_otm`, which includes calls.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `quote_sets.py` and run `python quote_sets.py`.
+Save the script as `quote_sets.py` and run `python quote_sets.py`.
 
 ```python
 import os
@@ -131,11 +135,17 @@ On the same day and the same cross-section, `put_wing` can therefore have differ
 
 An infeasible layer raises `InfeasibleCrossSectionError`; the layer is not omitted. On 2020-03-25 the default physical nest fails at `full_otm` even after the first three layers have finished.
 
-Each later layer's inner set should lie inside the previous one. When comparing nests, check whether the same column narrows monotonically across `name`. Do not mix different \(\gamma\) or different `support_cap` in one table as variants of a single frontier.
+For a fixed γ and support cap, adding constraints can only narrow the
+true bounds or leave them unchanged. Allow for numerical tolerance when
+comparing the reconstructed polygons.
 
 ### `support_cap` and the quote set are independent
 
-Shrinking \(B\) tightens the right tail; removing the upper bound is a different tail assumption. OTM puts and OTM calls can be physically mutually exclusive under support \([0,5]\), so `put_wing` on a cross-section can be feasible while `full_otm` is not. When a layer is infeasible, check the inputs and record the failure as a result; a different quote set or support cap is a separate research setting and should be reported as one, not used to make the solve pass.
+A lower cap constrains the upper tail of the distribution. Adding calls
+imposes more pricing constraints. Under support \([0,5]\), a distribution
+may fit the put wing yet fail to price the calls within their spreads.
+Record the infeasible layer and check its inputs. Report any calculation
+with a different cap or quote set as a separate specification.
 
 The script writes `outputs/user-guide/quote-sets/rn_nested.png`,
 `phys_nested.png`, and matching CSV / JSON. The risk-neutral put-wing
@@ -145,10 +155,8 @@ interval is the 2017-07-05, 14-day slice documented on the
 2024-01-17 example.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/02_risk_neutral_nested.png" alt="Nested risk-neutral frontiers for put pair, local eight, and put wing" loading="lazy">
-  <figcaption>
-    2017-07-05 → 2017-07-19 (14 days), K=0.90, γ=0. Put pair, local eight, and put wing. Quotes are not included with the package.
-  </figcaption>
+  <img src="../assets/images/examples/02_risk_neutral_nested.png" width="2202" height="967" alt="Nested risk-neutral frontiers for put pair, local eight, and put wing" loading="lazy">
+  <figcaption>Two puts, eight nearby strikes and the full put wing for 5–19 July 2017. Each panel uses K = 0.90 and γ = 0.</figcaption>
 </figure>
 
 ## Options

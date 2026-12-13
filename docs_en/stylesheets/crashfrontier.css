@@ -1,4 +1,4 @@
-/* Crash Frontier — editorial theme overhaul */
+/* Theme tokens */
 
 :root {
   --md-text-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -111,15 +111,6 @@
   background: var(--cf-header);
   color: var(--cf-ink);
   border-top: 1px solid var(--cf-line-soft);
-}
-
-.md-tabs__link {
-  letter-spacing: 0.01em;
-  transition: color 160ms ease;
-}
-
-.md-tabs__item--active {
-  box-shadow: inset 0 -2px 0 var(--cf-gold);
 }
 
 .md-header__title {
@@ -306,8 +297,20 @@ body[data-md-color-scheme="slate"]
   background: rgba(169, 195, 232, 0.12);
 }
 
+.md-typeset :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
 .md-typeset pre > code {
   word-break: normal;
+}
+
+/* Keep display mathematics scrollable without widening the document. */
+.md-typeset mjx-container[display="true"] {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .md-typeset .highlight {
@@ -1057,30 +1060,6 @@ body[data-md-color-scheme="slate"]
 
 .md-grid {
   max-width: 66rem;
-}
-
-/* frosted header + tabs */
-
-.md-header,
-.md-header--shadow {
-  background: rgba(255, 255, 255, 0.78);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
-}
-
-.md-tabs {
-  background: rgba(255, 255, 255, 0.66);
-  -webkit-backdrop-filter: blur(14px) saturate(1.5);
-  backdrop-filter: blur(14px) saturate(1.5);
-}
-
-[data-md-color-scheme="slate"] .md-header,
-[data-md-color-scheme="slate"] .md-header--shadow {
-  background: rgba(12, 18, 25, 0.72);
-}
-
-[data-md-color-scheme="slate"] .md-tabs {
-  background: rgba(12, 18, 25, 0.6);
 }
 
 /* thin themed scrollbar */

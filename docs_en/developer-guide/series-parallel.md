@@ -1,6 +1,9 @@
-# Time series: parallelism, cache, and error isolation
+# Parallel time series {#time-series-parallelism-cache-and-error-isolation}
 
-Module: `crashfrontier/series.py`. CLI: `term`, `series`.
+Each date or tenor can be solved separately. The series functions reuse cached
+results and retain the error for any observation that fails.
+
+The `term` and `series` commands call functions in `crashfrontier/series.py`.
 
 ## Three entry points
 
@@ -124,7 +127,16 @@ Sequential and `workers=2` agree on a synthetic three-day summary (drop
 
 ### Cache
 
-`cache_path` points at one CSV. A successful row is skipped only when a stable signature of the inputs that change the result matches, including `requested_date`, \(K\), `gamma`, quote set, support cap, and the cross-section selection. Rows with a non-empty `error` are recomputed. A cache that does not store the signature is recomputed. After every `SERIES_CACHE_FLUSH=20` new dates, write atomically (`.tmp` + `replace`). Write the full table again at the end.
+`cache_path` stores one CSV keyed by `requested_date`. The signature covers
+the model and selection settings, parsing and filter options, file revisions,
+and the contents of in-memory options and auxiliary tables. Numeric rates
+also enter the signature. Before a series starts, a change in a source file
+causes the dataset to reopen for that run. File revisions include size,
+nanosecond modification and change times, device, and inode.
+
+Only successful rows with a matching signature are reused. The parent
+writes the checkpoint atomically every `SERIES_CACHE_FLUSH=20` new dates
+and writes the full table at the end.
 
 Missing `requested_date` column or an empty file → treat as empty cache (no warning).
 Unreadable CSV → warning, treat as empty cache.

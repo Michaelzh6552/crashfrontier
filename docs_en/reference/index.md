@@ -1,16 +1,16 @@
 # Reference
 
-Lookup for public Python names, result schemas, exceptions, solver settings,
-and CLI flags. Behavior matches `crashfrontier` `0.1.0`.
+Look up a function signature, check the units of a result or find the exceptions
+raised by a solver. This reference covers Crash Frontier 0.1.1.
 
 | Page | Use when you need |
 |---|---|
 | [Python API](api.md) | Signatures, defaults, return types, and exceptions for every name in `crashfrontier.__all__` |
 | [Results and schemas](results.md) | `Frontier`, `DualCertificate`, tables, units, statuses, JSON/CSV |
-| [Exceptions](errors.md) | Hierarchy, attributes, import paths, and error-to-action |
+| [Exceptions](errors.md) | Types, attributes, import paths and recovery steps |
 | [Configuration](configuration.md) | `LPSettings`, `GridSettings`, `ConicSettings`, and packaged defaults |
-| [Command-line appendix](cli.md) | `crashfrontier` subcommands and flags |
-| [Papers](papers.md) | arXiv citations for the risk-neutral and physical papers |
+| [Command line](cli.md) | `crashfrontier` subcommands and flags |
+| [Papers](papers.md) | References and BibTeX entries for both papers |
 | [Data guide](../data-guide/index.md) | File formats, column aliases, forwards, rates, filters |
 
 ## Package-root names

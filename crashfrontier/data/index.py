@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import csv
 import io
 import json
 import math
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 from tqdm import tqdm
+
+from crashfrontier.errors import SchemaError
 
 __all__ = [
     "DateIndex",
@@ -16,6 +20,7 @@ __all__ = [
     "read_rows_by_ranges",
 ]
 
+INDEX_VERSION = 2
 _PROGRESS_EVERY = 1_000_000
 _MTIME_ABS_TOL = 1e-6
 
@@ -29,52 +34,91 @@ class DateIndex:
     header: bytes
     date_column: int
     ranges: dict[str, list[tuple[int, int]]]
+    expiry_column: int | None = None
+    expiry_keys: tuple[str, ...] = ()
+    revision: tuple[int, ...] = ()
+
+
+def file_revision(path: Path) -> tuple[int, ...]:
+    """Identify a file revision without scanning the option table on each lookup."""
+    info = path.stat()
+    return (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino)
+
+
+def _records(handle, delimiter: str, last_column: int):
+    """Yield logical CSV records and exact byte offsets, including embedded newlines."""
+    sep = delimiter.encode("utf-8")
+    position = 0
+
+    def lines(first):
+        nonlocal position
+        yield first.decode("utf-8-sig" if position == len(first) else "utf-8")
+        for continuation in handle:
+            position += len(continuation)
+            yield continuation.decode("utf-8")
+
+    for raw in handle:
+        position += len(raw)
+        if b'"' in raw:
+            try:
+                fields = next(csv.reader(lines(raw), delimiter=delimiter, strict=True))
+            except csv.Error as exc:
+                raise SchemaError(f"invalid CSV record ending at byte {position}: {exc}") from exc
+            yield fields, position
+        else:
+            # Keep the common unquoted path independent of the number of trailing fields.
+            yield raw.split(sep, last_column + 1), position
+
+
+def _field(fields, column: int) -> str:
+    if column >= len(fields):
+        return ""
+    value = fields[column]
+    return (value.decode("utf-8") if isinstance(value, bytes) else value).strip()
 
 
 def build_date_index(
-    csv_path: Path, index_path: Path, *, date_column: int, delimiter: str
+    csv_path: Path,
+    index_path: Path,
+    *,
+    date_column: int,
+    delimiter: str,
+    expiry_column: int | None = None,
 ) -> DateIndex:
     """Scan an uncompressed text table once and record byte ranges per date."""
     csv_path = Path(csv_path).resolve()
     index_path = Path(index_path)
+    revision = file_revision(csv_path)
     size, mtime = _stat(csv_path)
-    delim = delimiter.encode()
     ranges: dict[str, list[tuple[int, int]]] = {}
+    expiries: set[str] = set()
     current_key = ""
-    start = 0
-    n_lines = 0
-    last_update = 0
-
+    last_column = max(date_column, expiry_column or 0)
     with csv_path.open("rb") as handle:
-        header = handle.readline()
-        position = len(header)
-        start = position
-        with tqdm(total=size, unit="B", unit_scale=True, disable=False) as bar:
-            if position:
-                bar.update(position)
-                last_update = position
-            for line in handle:
-                parts = line.split(delim, date_column + 1)
-                if len(parts) <= date_column:
-                    key = ""
-                else:
-                    key = parts[date_column].strip().strip(b'"').decode("utf-8", "replace")
+        records = _records(handle, delimiter, last_column)
+        _, header_size = next(records, ([], 0))
+        start = position = header_size
+        with tqdm(total=size, unit="B", unit_scale=True) as bar:
+            for count, (fields, end) in enumerate(records, 1):
+                key = _field(fields, date_column)
+                if expiry_column is not None:
+                    expiries.add(_field(fields, expiry_column))
                 if key != current_key:
                     if current_key:
                         ranges.setdefault(current_key, []).append((start, position))
                     current_key = key
                     start = position
-                position += len(line)
-                n_lines += 1
-                if n_lines % _PROGRESS_EVERY == 0:
-                    bar.update(position - last_update)
-                    last_update = position
+                position = end
+                if count % _PROGRESS_EVERY == 0:
+                    bar.update(position - bar.n)
             if current_key:
                 ranges.setdefault(current_key, []).append((start, position))
-            remaining = bar.total - bar.n
-            if remaining > 0:
-                bar.update(remaining)
-
+            bar.update(position - bar.n)
+        handle.seek(0)
+        header = handle.read(header_size)
+    if file_revision(csv_path) != revision:
+        raise SchemaError(f"option file changed while indexing: {csv_path}")
+    expiries.discard("")
     index = DateIndex(
         source=csv_path,
         size=size,
@@ -83,13 +127,21 @@ def build_date_index(
         header=header,
         date_column=date_column,
         ranges=ranges,
+        expiry_column=expiry_column,
+        expiry_keys=tuple(sorted(expiries)),
+        revision=revision,
     )
     _write_index(index_path, index)
     return index
 
 
 def load_date_index(
-    csv_path: Path, index_path: Path, *, date_column: int, delimiter: str
+    csv_path: Path,
+    index_path: Path,
+    *,
+    date_column: int,
+    delimiter: str,
+    expiry_column: int | None = None,
 ) -> DateIndex:
     """Load a date index, rebuilding when source, size, mtime, column, or delimiter disagree."""
     csv_path = Path(csv_path)
@@ -103,6 +155,8 @@ def load_date_index(
         else:
             if (
                 _same_resolved_path(index.source, csv_path)
+                and index.revision == file_revision(csv_path)
+                and (expiry_column is None or index.expiry_column == expiry_column)
                 and index.size == size
                 and _mtime_matches(index.mtime, mtime)
                 and index.date_column == date_column
@@ -110,7 +164,11 @@ def load_date_index(
             ):
                 return index
     return build_date_index(
-        csv_path, index_path, date_column=date_column, delimiter=delimiter
+        csv_path,
+        index_path,
+        date_column=date_column,
+        delimiter=delimiter,
+        expiry_column=expiry_column,
     )
 
 
@@ -155,6 +213,10 @@ def _write_index(index_path: Path, index: DateIndex) -> None:
     index_path = Path(index_path)
     index_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
+        "version": INDEX_VERSION,
+        "revision": index.revision,
+        "expiry_column": index.expiry_column,
+        "expiry_keys": index.expiry_keys,
         "source": str(index.source),
         "size": index.size,
         "mtime": index.mtime,
@@ -165,19 +227,37 @@ def _write_index(index_path: Path, index: DateIndex) -> None:
             key: [[start, end] for start, end in spans] for key, spans in index.ranges.items()
         },
     }
-    tmp_path = index_path.with_name(index_path.name + ".tmp")
-    tmp_path.write_text(json.dumps(payload), encoding="utf-8")
-    tmp_path.replace(index_path)
+    write_json_index(index_path, payload)
+
+
+def write_json_index(path: Path, payload: dict) -> None:
+    """Use a distinct temporary file for each concurrent index builder."""
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, delete=False, mode="w", encoding="utf-8"
+        ) as handle:
+            temp = Path(handle.name)
+            json.dump(payload, handle)
+        temp.replace(path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
 
 
 def _read_index(index_path: Path) -> DateIndex:
     payload = json.loads(Path(index_path).read_text(encoding="utf-8"))
+    if payload["version"] != INDEX_VERSION:
+        raise ValueError("outdated CSV index")
     ranges: dict[str, list[tuple[int, int]]] = {
         str(key): [(int(start), int(end)) for start, end in spans]
         for key, spans in payload["ranges"].items()
     }
     return DateIndex(
         source=Path(payload["source"]).resolve(),
+        revision=tuple(payload["revision"]),
+        expiry_column=payload["expiry_column"],
+        expiry_keys=tuple(payload["expiry_keys"]),
         size=int(payload["size"]),
         mtime=float(payload["mtime"]),
         delimiter=str(payload["delimiter"]),

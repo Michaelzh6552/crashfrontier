@@ -1,13 +1,14 @@
-# Large files and the byte-offset date index
+# Index large files {#large-files-and-the-byte-offset-date-index}
 
-`open_option_source` chooses a backend from the **sum of option-file
-bytes** and the suffixes. Default threshold
-`DEFAULT_MEMORY_LIMIT = 512 * 1024 * 1024` (536870912). Override with
-`Dataset(..., memory_limit=...)`. Tests use `memory_limit=0` to force the
-index even on tiny files.
+For large, uncompressed quote files, a date index lets the reader jump to the rows
+for a trading day. The file types and their combined size determine which reader
+runs.
 
-The index is a local cache the reader writes next to **your** extract. It
-is not a vendor file.
+`open_option_source` uses a default memory limit of 512 MiB (536,870,912 bytes).
+Set `Dataset(..., memory_limit=...)` to change it. A limit of zero lets you test
+the indexed reader on a small eligible file.
+
+The reader writes the index to `cache_dir`. Check `Dataset.describe()` for the resolved path.
 
 ## How the backend is chosen
 
@@ -52,66 +53,36 @@ may be `None`).
 
 ## Uncompressed text: byte-range index
 
-`IndexedTextSource` does, for each file:
+`IndexedTextSource` locates the observation and expiry columns in the header.
+The first scan records the byte ranges of complete CSV records for each
+raw observation date. Quoted delimiters, escaped quotes, and embedded
+newlines stay inside their fields. A date that occurs in several parts of
+the file has one range per contiguous run. To fetch a day, the reader
+combines the header with those ranges and parses the resulting table.
 
-1. `peek_columns` to find the date column’s **index** in the header (0-based; a typical OptionMetrics export has `date` second, `date_column=1`).
-2. `sniff_delimiter`.
-3. `load_date_index(csv, cache/f"{stem}.index.json", date_column=..., delimiter=...)`.
-4. Index keys are **raw date strings** (not parsed). Those keys are then run through `parse_dates(..., dayfirst=)` to build `Timestamp → [(path, raw_key), ...]`.
+Version 2 of `{stem}.index.json` also stores the distinct raw expiry keys.
+The reader infers the date order across the option files before selecting
+a day. Changing `dayfirst` reinterprets the raw keys without rebuilding the
+byte ranges. If multiple files have the same stem, a short hash of each
+resolved path distinguishes the cache names.
 
-For `options.csv`, `{stem}.index.json` is `options.index.json`.
-If several input files have the same stem, a digest of the resolved path is
-added to each cache name so one file cannot reuse another file's ranges.
-
-`DateIndex` fields: `source`, `size`, `mtime`, `delimiter`, `header`
-(bytes), `date_column`,
-`ranges: dict[str, list[tuple[start, end]]]`.
-
-**Rebuild** (any mismatch rescans the whole file):
-
-- current `st_size` ≠ recorded `size`
-- `mtime` differs by more than `1e-6` seconds (`math.isclose`, `rel_tol=0`)
-- resolved source path differs
-- `date_column` changed (for example you changed `column_map` and the date column moved)
-- `delimiter` changed
-- JSON is unreadable
-
-If the resolved source, `size`, `mtime`, `date_column`, and `delimiter` all
-match, the JSON is **read as-is; the body is not scanned**
-(`test_mtime_change_rebuilds_index`).
-`os.utime` advanced by 10 seconds forces a rebuild.
-
-Rows for one day that are not contiguous produce **several** byte ranges
-for that key (`test_noncontiguous_date_ranges`). `read_rows_by_ranges`
-prepends the header to those fragments and `read_csv`s the small CSV.
-
-Index builds show a `tqdm` bar in bytes. The first construction scans the
-entire source; runtime depends on disk and file size. When `size` /
-`mtime` / `date_column` / `delimiter` already match, the JSON cache is
-reused and the body is not scanned. Fetching one day’s cross-section is a
-random read of the recorded byte ranges.
-
-The JSON records `size`, `mtime`, `delimiter`, `date_column`, and `ranges`
-keyed by the raw date strings in the file. One observation date that is
-not contiguous yields several ranges.
-
-Changing `dayfirst` **does not** invalidate the index (keys stay raw
-strings) but does change how keys parse. After flipping `dayfirst` on
-ambiguous dates, check that `available_dates()` is still the calendar you
-want.
+A cache hit requires a matching format version, source path, column
+positions, delimiter, and file revision. The revision records size,
+modification and change times in nanoseconds, device, and inode. This
+avoids scanning the entire file on each open. Python rebuilds stale
+indexes on access. If the CLI reports a stale index, run
+`crashfrontier index --data /path/to/market-data --force` with the same
+column and cache options. The initial scan reports progress in bytes.
 
 ## Chunk-scan date cache
 
-`ChunkScanSource` writes each file’s unique dates to `{stem}.dates.json`.
-For `options.csv.gz`, `Path.stem` is `options.csv`, so the
-filename is `options.csv.dates.json`. Several files opened together that
-share a stem get `{stem}-{hash}.dates.json`, where `hash` is 12 hex
-characters of the resolved path. A hit requires the stored `source`,
-`size`, `mtime` (same `1e-6` tolerance), and `dayfirst`. Fetching a day
-still `iter_table`s the whole file.
+`ChunkScanSource` stores raw observation and expiry keys per file in
+`{stem}.dates.json`. For `options.csv.gz` the name is `options.csv.dates.json`.
+It checks the source revision and column names before reusing the keys.
+All chunks use the same date order. Selecting a day still scans the file.
 
-Excel above the threshold also takes this path, and `iter_table` reads the
-whole sheet once — convert to CSV first.
+For large Excel files the reader loads a whole sheet at a time. Convert
+to uncompressed CSV for repeated date lookups.
 
 ## Parquet
 
@@ -212,9 +183,8 @@ print("threshold bytes", DEFAULT_MEMORY_LIMIT)
 
 If the uncompressed options CSV is larger than `DEFAULT_MEMORY_LIMIT`,
 `kind` is `indexed_text` and `{stem}.index.json` sits under the resolved
-`cache_dir`. Do not raise `memory_limit` above the file size “for
-simplicity” — that takes the below-threshold branch and loads the whole
-table into `FrameSource`.
+`cache_dir`. Raising `memory_limit` above the size of the files loads the
+entire table into memory through `FrameSource`.
 
 `crashfrontier index` writes `{stem}.index.json` under the same rules;
 `--force` rebuilds. There is no separate `Dataset.build_index` on the
@@ -222,7 +192,6 @@ Python side: opening `IndexedTextSource` calls `load_date_index`.
 
 ## Several files concatenated
 
-Several uncompressed CSVs with matching canonical column names: date union,
-`rows(date)` `concat`s in file order. Variant `date9_split_dollar_novolume`
-covers this with `opt_2021a.csv` + `opt_2021b.csv`. Mismatched names:
-`SchemaError: option file columns do not match`.
+For uncompressed CSVs with matching columns, the reader takes the union of
+all dates. `rows(date)` concatenates matching records in file order. A
+column mismatch raises `SchemaError: option file columns do not match`.

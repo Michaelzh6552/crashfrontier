@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ from crashfrontier.config import (
     DEFAULT_WINDOW_FRACTION,
     SERIES_CACHE_FLUSH,
     WEEKDAY_PRIORITY,
+    validate_gamma,
 )
 from crashfrontier.data.cross_section import CrossSection
 from crashfrontier.data.dataset import Dataset
@@ -38,6 +40,8 @@ __all__ = [
 logger = logging.getLogger("crashfrontier")
 
 _CACHE_SIGNATURE = "cache_signature"
+# Earlier successes may have bypassed quote checks or relaxed after an LP timeout.
+_FEASIBILITY_VERSION = 2
 
 _SUMMARY_COLUMNS = (
     "date",
@@ -92,7 +96,8 @@ def term_structure(
     **frontier_kwargs,
 ) -> tuple[pd.DataFrame, dict[int, Frontier]]:
     """Crash frontiers for several target maturities on one observation date."""
-    stamp = _as_timestamp(date)
+    gamma = validate_gamma(gamma)
+    stamp = _as_timestamp(date, dayfirst=ds._dayfirst)
     min_days, max_days = _day_limits(ds)
     fraction = float(window_fraction)
     selected: dict[int, CrossSection] = {}
@@ -135,7 +140,7 @@ def term_structure(
         section = selected[tenor]
         try:
             frontier = compute_frontier(
-                section, float(K), gamma=int(gamma), **frontier_kwargs
+                section, float(K), gamma=gamma, **frontier_kwargs
             )
         except _ITEM_ERRORS as exc:
             logger.warning("term_structure target_days=%s: %s", tenor, exc)
@@ -165,13 +170,14 @@ def threshold_profile(
     **frontier_kwargs,
 ) -> tuple[pd.DataFrame, dict[float, Frontier]]:
     """Crash frontiers of one cross-section across several thresholds."""
+    gamma = validate_gamma(gamma)
     fronts: dict[float, Frontier] = {}
     rows: list[dict[str, object]] = []
     for raw in thresholds:
         threshold = float(raw)
         try:
             frontier = compute_frontier(
-                cs, threshold, gamma=int(gamma), **frontier_kwargs
+                cs, threshold, gamma=gamma, **frontier_kwargs
             )
         except _ITEM_ERRORS as exc:
             logger.warning("threshold_profile K=%s: %s", threshold, exc)
@@ -243,6 +249,7 @@ def frontier_series(
     **frontier_kwargs,
 ) -> pd.DataFrame:
     """Crash-frontier summaries along a date list or a sampled date range."""
+    gamma = validate_gamma(gamma)
     if on_error not in {"skip", "raise"}:
         raise ValueError(f"on_error must be 'skip' or 'raise', got {on_error!r}")
     if snap not in {"backward", "forward", None}:
@@ -250,10 +257,16 @@ def frontier_series(
     n_workers = int(workers)
     if n_workers < 1:
         raise ValueError(f"workers must be >= 1, got {workers!r}")
+    ds = ds._series_snapshot()
     if dates is None:
-        requested = pick_dates(ds.available_dates(), start=start, end=end, freq=freq)
+        requested = pick_dates(
+            ds.available_dates(),
+            start=None if start is None else _as_timestamp(start, dayfirst=ds._dayfirst),
+            end=None if end is None else _as_timestamp(end, dayfirst=ds._dayfirst),
+            freq=freq,
+        )
     else:
-        requested = [_as_timestamp(item) for item in dates]
+        requested = [_as_timestamp(item, dayfirst=ds._dayfirst) for item in dates]
     extra = ("requested_date", "error")
     if not requested:
         return _finalize_table([], extra)
@@ -265,18 +278,20 @@ def frontier_series(
         if days is not None or window is None
         else (int(window[0]), int(window[1]))
     )
-    signature = _series_signature(
-        ds,
-        K=float(K),
-        gamma=int(gamma),
-        quote_set=quote_set,
-        days=resolved_days,
-        target_days=resolved_target,
-        window=resolved_window,
-        am_settlement=am_settlement,
-        snap=snap,
-        frontier_kwargs=dict(frontier_kwargs),
-    )
+    signature = ""
+    if cache_path is not None:
+        signature = _series_signature(
+            ds,
+            K=float(K),
+            gamma=gamma,
+            quote_set=quote_set,
+            days=resolved_days,
+            target_days=resolved_target,
+            window=resolved_window,
+            am_settlement=am_settlement,
+            snap=snap,
+            frontier_kwargs=dict(frontier_kwargs),
+        )
     cache_file = None if cache_path is None else Path(cache_path)
     cached_map = _load_cache_map(cache_file, signature)
     pending = [stamp for stamp in requested if stamp not in cached_map]
@@ -447,7 +462,7 @@ def _evaluate_series_date(
         frontier = compute_frontier(
             section,
             float(K),
-            gamma=int(gamma),
+            gamma=gamma,
             quote_set=quote_set,
             **frontier_kwargs,
         )
@@ -579,7 +594,7 @@ def _error_row(
     _keep_error_quote_fields(
         row,
         K=float(K),
-        gamma=int(gamma),
+        gamma=gamma,
         section=section,
         quote_set=quote_set,
         design=design,
@@ -722,11 +737,11 @@ def _write_series_csv(path: Path, table: pd.DataFrame, signature: str | None = N
     tmp.replace(path)
 
 
-def _as_timestamp(value) -> pd.Timestamp:
+def _as_timestamp(value, *, dayfirst: bool | None = None) -> pd.Timestamp:
     if isinstance(value, pd.Timestamp) or getattr(value, "tzinfo", None) is not None:
         stamp = pd.Timestamp(value)
     else:
-        parsed = parse_dates(pd.Series([value])).iloc[0]
+        parsed = parse_dates(pd.Series([value]), dayfirst=dayfirst).iloc[0]
         if pd.isna(parsed):
             raise ValueError(f"could not parse date {value!r}")
         stamp = pd.Timestamp(parsed)
@@ -793,6 +808,7 @@ def _series_signature(
     frontier_kwargs: dict,
 ) -> str:
     payload = {
+        "feasibility_version": _FEASIBILITY_VERSION,
         "K": float(K),
         "gamma": int(gamma),
         "quote_set": _stable_token(quote_set),
@@ -808,39 +824,11 @@ def _series_signature(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _dataset_fingerprint(ds: Dataset) -> object:
-    try:
-        payload = ds.spec()
-    except (AttributeError, TypeError, ValueError):
-        return _memory_fingerprint(ds)
-    if not isinstance(payload, dict):
-        return _memory_fingerprint(ds)
-    return {
-        key: value
-        for key, value in payload.items()
-        if key not in {"cache_dir", "memory_limit"}
-    }
-
-
-def _memory_fingerprint(ds: Dataset) -> dict[str, object]:
-    source = getattr(ds, "_source", None)
-    frame = getattr(source, "_frame", None)
-    payload: dict[str, object] = {"kind": "memory"}
-    if isinstance(frame, pd.DataFrame):
-        payload["frame"] = hashlib.sha256(
-            frame.to_csv(index=False).encode("utf-8")
-        ).hexdigest()
-    else:
-        payload["dates"] = [
-            _as_timestamp(item).strftime("%Y-%m-%d") for item in ds.available_dates()
-        ]
-    filt = getattr(ds, "_quote_filter", None)
-    fields = getattr(filt, "__dataclass_fields__", None)
-    if fields is not None:
-        payload["quote_filter"] = {
-            name: getattr(filt, name) for name in fields
-        }
-    return payload
+def _dataset_fingerprint(ds: Dataset) -> dict:
+    inputs = ds._constructor_args()
+    inputs.pop("cache_dir")
+    inputs["file_revisions"] = ds._file_revisions
+    return inputs
 
 
 def _stable_token(value):
@@ -861,10 +849,15 @@ def _stable_token(value):
         return _as_timestamp(value).strftime("%Y-%m-%d")
     if isinstance(value, Path):
         return str(value)
-    if isinstance(value, pd.DataFrame):
-        return hashlib.sha256(value.to_csv(index=False).encode("utf-8")).hexdigest()
-    if isinstance(value, pd.Series):
-        return hashlib.sha256(value.to_csv(index=False).encode("utf-8")).hexdigest()
+    if is_dataclass(value):
+        return _stable_token(asdict(value))
+    if isinstance(value, (pd.DataFrame, pd.Series)):
+        frame = value.to_frame() if isinstance(value, pd.Series) else value
+        digest = hashlib.sha256()
+        digest.update(repr(list(zip(frame.columns, map(str, frame.dtypes)))).encode("utf-8"))
+        rows = pd.util.hash_pandas_object(frame, index=False, categorize=True)
+        digest.update(rows.to_numpy().tobytes())
+        return digest.hexdigest()
     if isinstance(value, np.ndarray):
         return [_stable_token(item) for item in value.tolist()]
     if isinstance(value, (tuple, list)):

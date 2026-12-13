@@ -1,7 +1,10 @@
-# γ=1/2: moments, SOCP, support_cap, and solver status
+# Physical measure and conic programs {#γ1-or-γ2-moments-socp-support_cap-and-solver-status}
 
-Modules: `physical/cones.py`, `solve.py`, `gamma2.py`, `gamma1.py`. Façade:
-`frontier._compute_physical`, `_physical_model`.
+For γ = 1 and γ = 2, a finite support cap lets the solver express the moment
+restrictions as second-order cone constraints.
+
+`_compute_physical` and `_physical_model` in `frontier.py` use the routines in
+`physical/cones.py`, `solve.py`, `gamma1.py` and `gamma2.py`.
 
 The default physical specification is $\gamma=2$, $K=0.90$, $B=5$; $\gamma=1$
 is exposed through the same interface. There is **no** hard/relaxed
@@ -38,18 +41,25 @@ These bounds are enforced as explicit box constraints in the source.
 1. $K\in(0,1)$, otherwise `ValueError`.
 2. Drop non-finite rows, $x<0$, or `norm_l>norm_u`; fewer than 2 distinct $x$
    → `ValueError`.
-3. A finite `support_cap` must be $> \max(1,K)$. If
-   $x\ge B-5\cdot10^{-12}$ and `norm_l>10^{-10}` →
-   `ValueError("positive call bid is incompatible with support cap")`;
-   otherwise those rows are dropped. After the drop, fewer than two strikes
-   raises again.
-4. Boundaries
-   $b=\mathrm{unique}(\mathrm{round}(\{0\}\cup\{x_i\}\cup\{K\}\cup\{B\},12))$.
-   With $B$, `n_cells=len(b)-1` (last right endpoint is $B$); without $B$,
-   `n_cells=len(b)` (last cell $[b_J,\infty)$, `_right_endpoint` is `None`).
-5. `threshold_cell`: the unique index in `cell_starts` equal to $K$.
+3. A finite `support_cap` must exceed $\max(1,K)$. At
+   $x\ge B-5\cdot10^{-12}$ the call payoff vanishes. A lower bound above
+   $10^{-10}$ or an upper bound below $-10^{-10}$ raises `ValueError`.
+   The model removes the remaining redundant rows and requires at least
+   two distinct strikes below the cap.
+4. Round the cell boundaries to 12 decimal places and remove duplicates.
+5. Find the unique index `threshold_cell` at which `cell_starts` equals $K$.
 
-Pinned example: $x\in\{0.8,1.0\}$, $K=0.9$, $B=5$ →
+With a finite cap $B$, the boundary vector is
+
+$$
+b=\mathrm{unique}(\mathrm{round}(\{0\}\cup\{x_i\}\cup\{K\}\cup\{B\},12))
+$$
+
+There are `len(b) - 1` cells and the last one ends at $B$. Without a cap,
+omit $B$ from the boundary vector. The last of the `len(b)` cells then
+covers $[b_J,\infty)$ and `_right_endpoint` is `None`.
+
+For $x\in\{0.8,1.0\}$, $K=0.9$ and $B=5$, the model uses these boundaries.
 
 ```text
 boundaries = [0, 0.8, 0.9, 1.0, 5]
@@ -102,7 +112,13 @@ $$
 \underline c_i\, t \le \sum_{b_j\ge k_i}(y_{1j}-k_i y_{0j}) \le \overline c_i\, t
 $$
 
-Targets (after scaling):
+For unbounded support, `Gamma2Model` first checks the same cells and quote
+constraints with $t=1$ and a free second moment. This fixes total mass and
+mean at one. The check uses `ConicSettings.tolerance` for quote residuals.
+One successful check covers all directions on that model. The scaled
+optimization can still approach $t=0$ for feasible quotes.
+
+The scaled targets are
 
 $$
 q=\sum_{j<\tau} y_{2j}+K^2 a,\qquad
@@ -272,7 +288,13 @@ Status strings (appear on `ConicPoint.status` /
 | `infeasible` / `unbounded` / … | exact terminal status |
 | `infeasible_inaccurate` | accepted only after confirmation by a different solver |
 | `uncertified_infeasible_inaccurate` | inaccurate infeasibility was not cross-confirmed |
+| `uncertified_quote_residual` | the unscaled γ=2 check exceeded the quote tolerance |
 | `bisect_failed` | depth bisection only |
+
+During feasibility checks, `compute_frontier` and `scenario_check` raise
+`SolverFailure` if the solver fails, reaches a limit or returns an
+uncertified result. Only confirmed infeasibility rules out the quotes or
+the specified scenario.
 
 The library filters cvxpy’s `"Solution may be inaccurate"` UserWarning on
 import of `solve.py`. pytest is configured to filter the same warning.

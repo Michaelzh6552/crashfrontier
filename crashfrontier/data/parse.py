@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 import numpy as np
 import pandas as pd
@@ -43,7 +44,7 @@ _YYYYMMDD_MAX = 21001231
 _SAS_DAY_MIN = 5000
 _SAS_EXCEL_BOUNDARY = 30000
 _EXCEL_DAY_MAX = 80000
-_DATE_SAMPLE_SIZE = 200
+_LOCAL_DATE = re.compile(r"(\d{1,2})[/-](\d{1,2})[/-]\d{4}")
 _STRIKE_SCALE_CANDIDATES = (1.0, 10.0, 100.0, 1000.0)
 _STRIKE_UNREFERENCED_CUTOFF = 100000.0
 
@@ -54,6 +55,24 @@ _AMBIGUOUS_PAIRS = (
 
 _SETTLEMENT_ONE = frozenset({"AM", "A", "1", "TRUE", "Y"})
 _SETTLEMENT_ZERO = frozenset({"PM", "P", "0", "FALSE", "N"})
+
+
+def infer_dayfirst(*columns, dayfirst: bool | None = None) -> bool | None:
+    """Use unambiguous calendar dates before selecting a single day or chunk."""
+    if dayfirst is not None:
+        return dayfirst
+    for values in columns:
+        if isinstance(values, pd.Series):
+            if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
+                continue
+            values = values.dropna().unique()
+        for value in values:
+            match = _LOCAL_DATE.fullmatch(str(value).strip())
+            if match:
+                first, second = map(int, match.groups())
+                if first > 12 or second > 12:
+                    return first > 12
+    return None
 
 
 def parse_dates(values: pd.Series, *, dayfirst: bool | None = None) -> pd.Series:
@@ -132,7 +151,7 @@ def parse_settlement(values: pd.Series | None, root: pd.Series) -> pd.Series:
     if len(series) != len(roots):
         raise SchemaError("settlement values and root must have the same length")
     series.index = roots.index
-    parsed = pd.to_numeric(_parse_settlement_values(series), errors="coerce")
+    parsed = settlement_flags(series)
     result = inferred.astype(int).copy()
     known = parsed.notna()
     result.loc[known] = parsed.loc[known].astype(int)
@@ -141,7 +160,7 @@ def parse_settlement(values: pd.Series | None, root: pd.Series) -> pd.Series:
 
 def detect_strike_scale(strikes: pd.Series, reference_price: float) -> float:
     """Infer whether strikes are stored as 1, 10, 100, or 1000 times the index unit."""
-    median_strike = float(pd.to_numeric(strikes, errors="coerce").median())
+    median_strike = float(parse_numeric(strikes).median())
     if (
         np.isfinite(reference_price)
         and reference_price > 0.0
@@ -159,6 +178,17 @@ def detect_strike_scale(strikes: pd.Series, reference_price: float) -> float:
         scale,
     )
     return scale
+
+
+def positive_number(value: object, name: str) -> float:
+    """Validate a divisor used to normalize prices."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise SchemaError(f"{name} must be finite and positive") from exc
+    if not np.isfinite(number) or number <= 0.0:
+        raise SchemaError(f"{name} must be finite and positive")
+    return number
 
 
 def _canonical_cp(value: object) -> str:
@@ -226,9 +256,9 @@ def _parse_numeric_dates(values: pd.Series) -> pd.Series:
 
 
 def _unique_sample(values: pd.Series) -> pd.Series:
-    text = values.dropna().astype(str).str.strip()
+    text = values.dropna().drop_duplicates().astype(str).str.strip()
     text = text[text.ne("") & ~text.str.lower().isin(("nan", "<na>", "none", "nat"))]
-    unique = pd.unique(text.to_numpy())[:_DATE_SAMPLE_SIZE]
+    unique = pd.unique(text.to_numpy())
     return pd.Series(unique, dtype="object")
 
 
@@ -295,23 +325,17 @@ def _parse_with_format(values: pd.Series, fmt: str) -> pd.Series:
     return converted.reindex(values.index)
 
 
-def _parse_settlement_values(values: pd.Series) -> pd.Series:
-    coerced = pd.to_numeric(values, errors="coerce")
-    present = ~_is_missing_text(values)
-    use_numeric = pd.api.types.is_numeric_dtype(values)
-    if not use_numeric and present.any():
-        use_numeric = bool(coerced.loc[present].notna().all())
-    out = pd.Series(pd.NA, index=values.index, dtype="object")
-    if use_numeric:
-        out.loc[coerced.notna()] = (coerced.loc[coerced.notna()] != 0).astype(int)
-        return out
+def settlement_flags(values: pd.Series) -> pd.Series:
+    """Normalize settlement labels and retain unspecified settlements as missing."""
+    numeric = pd.to_numeric(values, errors="coerce")
+    if pd.api.types.is_numeric_dtype(values):
+        return numeric.ne(0).astype(float).where(numeric.notna())
     text = values.astype(str).str.strip().str.upper()
-    mapped = pd.Series(pd.NA, index=values.index, dtype="object")
-    mapped = mapped.mask(text.isin(_SETTLEMENT_ONE), 1)
-    mapped = mapped.mask(text.isin(_SETTLEMENT_ZERO), 0)
-    mapped = mapped.mask(~present, pd.NA)
-    unresolved = mapped.isna() & present
+    mapped = numeric.ne(0).astype(float).where(numeric.notna())
+    mapped = mapped.mask(text.isin(_SETTLEMENT_ONE), 1.0)
+    mapped = mapped.mask(text.isin(_SETTLEMENT_ZERO), 0.0)
+    unresolved = mapped.isna() & ~_is_missing_text(values)
     if unresolved.any():
-        distinct = sorted({str(item) for item in text[unresolved].unique().tolist()})
+        distinct = sorted(set(text[unresolved]))
         raise SchemaError(f"unrecognized settlement values: {distinct}")
     return mapped

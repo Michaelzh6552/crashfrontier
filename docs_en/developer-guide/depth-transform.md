@@ -1,7 +1,8 @@
-# Depth map: $s=L/p$, $p_0$ clip, and certified endpoints
+# Conditional depth {#depth-map-slp-p_0-clip-and-certified-endpoints}
 
-Depth has three **distinct** computation paths. Mixing them is the most common
-integration error.
+Depth equals expected loss divided by crash probability whenever that probability
+is positive. Plotting the ratio, measuring area and certifying its endpoints
+require separate calculations.
 
 ## The map
 

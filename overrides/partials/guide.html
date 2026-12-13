@@ -1,0 +1,51 @@
+{% set section = page.file.src_uri.split('/')[0] %}
+{% set chapters = {
+  'getting-started': ('Getting started', 'Quotes → CrossSection → Frontier', '→'),
+  'user-guide': ('User guide', 'Crash probability and expected loss', 'Ω'),
+  'data-guide': ('Data guide', 'Date · Expiry · Settlement', 'Q'),
+  'examples': ('Python scripts', 'Risk-neutral and physical measures', 'γ'),
+  'developer-guide': ('Developer guide', 'h(u) = max { ⟨u, x⟩ | x ∈ Ω }', '∂'),
+  'reference': ('Reference', 'crashfrontier', 'ƒ')
+} %}
+{% set chapter = chapters.get(section, ('Crash Frontier', '', '')) %}
+{% set title, end, body = page.content.partition('</h1>') %}
+{% set length = title | striptags | trim | length %}
+{% set body = body.lstrip() %}
+{% set intro = '' %}
+{% if body.startswith('<p>') %}
+  {% set intro, _, body = body[3:].partition('</p>') %}
+{% endif %}
+<header class="cf-doc-hero" data-section="{{ section }}" data-title="{{ 'long' if length > 52 else 'medium' if length > 28 else 'short' }}">
+  <div class="cf-doc-hero__rail">
+    <span>{{ chapter[0] }}</span>
+    {% if page.parent and page.parent.children %}
+      {% for item in page.parent.children if item.is_page %}
+        {% if item == page %}<span>{{ '%02d' | format(loop.index) }} / {{ '%02d' | format(loop.length) }}</span>{% endif %}
+      {% endfor %}
+    {% else %}
+      <span>Crash Frontier</span>
+    {% endif %}
+  </div>
+  <div class="cf-doc-hero__grid">
+    <div class="cf-doc-hero__copy">
+      {{ title }}{{ end }}
+      {% if intro %}<p class="cf-doc-hero__lede">{{ intro }}</p>{% endif %}
+      {% if section == 'examples' %}
+        <nav class="cf-examples-links" aria-label="Choose a data source">
+          <a href="#synthetic-risk-neutral">Run the first example <span aria-hidden="true">↓</span></a>
+          <a href="#your-directory">Use your data <span aria-hidden="true">↓</span></a>
+        </nav>
+      {% else %}
+        <div class="cf-doc-hero__notation">{{ chapter[1] }}</div>
+      {% endif %}
+    </div>
+    {% include "partials/guide-art.html" %}
+  </div>
+</header>
+<div class="cf-doc-body" data-watermark="{{ chapter[2] }}">
+  {% if page.file.src_uri == 'user-guide/index.md' %}
+    {{ body | replace('<ul>', '<ul class="cf-doc-path-list">') }}
+  {% else %}
+    {{ body }}
+  {% endif %}
+</div>

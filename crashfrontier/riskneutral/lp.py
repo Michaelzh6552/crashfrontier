@@ -8,7 +8,9 @@ import pandas as pd
 from scipy import sparse
 from scipy.optimize import OptimizeResult, linprog
 
+from crashfrontier._support_cap import filter_capped_quotes
 from crashfrontier.config import LPSettings
+from crashfrontier.errors import SolverFailure
 
 __all__ = [
     "ConstraintSystem",
@@ -41,8 +43,6 @@ _REQUIRED_QUOTE_COLUMNS = (
     "ask",
 )
 _SLACK_BUDGET_PADDING = 1e-10
-_CAP_STRIKE_ATOL = 5e-12
-_POSITIVE_BID_TOLERANCE = 1e-10
 _UNKNOWN_MODEL_STATUS = "model_status is Unknown"
 
 
@@ -135,8 +135,9 @@ def build_problem(
         Distinct-strike count of the enclosing quote set, used in slack
         weights. Defaults to the number of distinct strikes in ``quotes``.
     support_cap
-        When set, drop quotes at or above the cap and insert the cap as a
-        cell boundary. The caller still adds ``m_J <= cap z_J``.
+        Check that quotes at or above the cap allow zero before removing
+        them and inserting the cap as a cell boundary. The caller still
+        adds ``m_J <= cap z_J``.
     """
     missing = [column for column in _REQUIRED_QUOTE_COLUMNS if column not in quotes.columns]
     if missing:
@@ -156,16 +157,7 @@ def build_problem(
         raise ValueError("at least two distinct quote strikes are required")
 
     cap = None if support_cap is None else float(support_cap)
-    if cap is not None:
-        if not np.isfinite(cap) or cap <= max(1.0, threshold):
-            raise ValueError("support_cap must be finite and exceed max(1, K)")
-        strikes = panel["x"].to_numpy(dtype=float)
-        outside = strikes >= cap - _CAP_STRIKE_ATOL
-        if bool(np.any(outside & (panel["norm_l"].to_numpy(dtype=float) > _POSITIVE_BID_TOLERANCE))):
-            raise ValueError("positive call bid is incompatible with support cap")
-        panel = panel.loc[~outside].reset_index(drop=True)
-        if int(panel["x"].nunique()) < 2:
-            raise ValueError("support cap leaves fewer than two strikes")
+    panel = filter_capped_quotes(panel, cap, threshold)
 
     x_values = panel["x"].to_numpy(dtype=float)
     rounded_threshold = float(np.round(threshold, decimals=_BOUNDARY_DECIMALS))
@@ -296,12 +288,24 @@ def solve_lp(c, A_ub, b_ub, A_eq, b_eq, bounds, settings: LPSettings) -> Optimiz
         "bounds": bounds,
         "options": options,
     }
-    result = linprog(**arguments, method="highs-ds")
+
+    def attempt(method: str) -> OptimizeResult:
+        try:
+            return linprog(**arguments, method=method)
+        except TimeoutError as exc:
+            return OptimizeResult(
+                success=False, status=1, x=None, fun=None, message=f"{method} timed out: {exc}"
+            )
+
+    result = attempt("highs-ds")
     unknown = _UNKNOWN_MODEL_STATUS in str(result.message)
     if int(result.status) != 4 and not unknown:
         return result
-    fallback = linprog(**arguments, method="highs-ipm")
-    return fallback if fallback.success else result
+    fallback = attempt("highs-ipm")
+    if fallback.success or fallback.status == 2:
+        return fallback
+    result.message = f"{result.message} (highs-ipm: {fallback.message})"
+    return result
 
 
 def minimum_slack(problem: MeasureProblem, settings: LPSettings) -> OptimizeResult:
@@ -323,9 +327,11 @@ def configure_constraints(
     mode: str,
     budget: float | None = None,
 ) -> ConstraintSystem | None:
-    """Build a hard (zero slack) or relaxed (slack-budget) constraint system."""
+    """Return None only for infeasibility or an insufficient slack budget."""
     minimum = minimum_slack(problem, settings)
-    if not minimum.success:
+    if not _certify_feasibility(
+        minimum, problem, _validation_tolerance(settings), stage="minimum slack"
+    ):
         return None
     delta = float(minimum.fun)
     if mode == "hard":
@@ -333,18 +339,7 @@ def configure_constraints(
         for index in range(problem.slack_lower.start, problem.slack_upper.stop):
             bounds[index] = (0.0, 0.0)
         hard = replace(problem, bounds=tuple(bounds))
-        feasible = solve_lp(
-            np.zeros_like(hard.slack_objective),
-            hard.A_ub,
-            hard.b_ub,
-            hard.A_eq,
-            hard.b_eq,
-            hard.bounds,
-            settings,
-        )
-        if not feasible.success:
-            return None
-        return ConstraintSystem(
+        system = ConstraintSystem(
             problem=hard,
             A_ub=hard.A_ub,
             b_ub=hard.b_ub,
@@ -353,6 +348,7 @@ def configure_constraints(
             minimum_slack=delta,
             budget=0.0,
         )
+        return system if system_feasible(system, settings, stage="hard") else None
     if mode != "relaxed":
         raise ValueError(f"unrecognized constraint mode {mode!r}")
     if budget is None:
@@ -421,17 +417,19 @@ def _valid_lp_solution(
 ) -> bool:
     if (
         not result.success
+        or result.status != 0
         or result.x is None
+        or result.fun is None
         or not np.isfinite(result.fun)
         or not np.all(np.isfinite(result.x))
     ):
         return False
     x = np.asarray(result.x, dtype=float)
-    if float(np.max(np.abs(x))) > _SOLUTION_NORM_LIMIT:
+    if x.shape != (len(bounds),) or float(np.max(np.abs(x))) > _SOLUTION_NORM_LIMIT:
         return False
     equality_error = float(np.max(np.abs(A_eq @ x - b_eq))) if A_eq.shape[0] else 0.0
     inequality_error = float(np.max(A_ub @ x - b_ub)) if A_ub.shape[0] else 0.0
-    if equality_error > tolerance or inequality_error > tolerance:
+    if not (equality_error <= tolerance and inequality_error <= tolerance):
         return False
     for value, (lower, upper) in zip(x, bounds):
         if lower is not None and value < float(lower) - tolerance:
@@ -439,6 +437,53 @@ def _valid_lp_solution(
         if upper is not None and value > float(upper) + tolerance:
             return False
     return True
+
+
+def _certify_feasibility(
+    result: OptimizeResult, problem: MeasureProblem, tolerance: float, *, stage: str
+) -> bool:
+    """Only HiGHS status 2 establishes infeasibility. A failed check is inconclusive."""
+    if not result.success:
+        if result.status == 2 and _UNKNOWN_MODEL_STATUS not in str(result.message):
+            return False
+        raise SolverFailure(f"{stage} LP failed (status={result.status}): {result.message}")
+    if not _valid_lp_solution(
+        result, problem.A_ub, problem.b_ub, problem.A_eq, problem.b_eq, problem.bounds, tolerance
+    ):
+        raise SolverFailure(f"{stage} LP failed solution validation: {result.message}")
+    return True
+
+
+def system_feasible(
+    system: ConstraintSystem,
+    settings: LPSettings,
+    *,
+    stage: str,
+    scenario: tuple[float, float] | None = None,
+    tolerance: float | None = None,
+) -> bool:
+    """Solve and validate the same rows, including any cap, budget and target pins."""
+    problem = replace(
+        system.problem, A_ub=system.A_ub, b_ub=system.b_ub, row_names=system.row_names
+    )
+    if scenario is not None:
+        targets = sparse.csr_matrix(np.vstack([problem.p_target, problem.loss_target]))
+        problem = replace(
+            problem,
+            A_eq=sparse.vstack([problem.A_eq, targets], format="csr"),
+            b_eq=np.r_[problem.b_eq, scenario],
+        )
+    result = solve_lp(
+        np.zeros_like(problem.slack_objective),
+        problem.A_ub,
+        problem.b_ub,
+        problem.A_eq,
+        problem.b_eq,
+        problem.bounds,
+        settings,
+    )
+    limit = _validation_tolerance(settings) if tolerance is None else float(tolerance)
+    return _certify_feasibility(result, problem, limit, stage=stage)
 
 
 def _target_point(problem: MeasureProblem, x: np.ndarray) -> np.ndarray:
@@ -591,6 +636,10 @@ def support(
     )
 
 
+class _LPSupportFailure(SolverFailure, RuntimeError):
+    """Keep existing RuntimeError handlers working for LP bound failures."""
+
+
 def marginal_bounds(
     system: ConstraintSystem, settings: LPSettings
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -601,7 +650,8 @@ def marginal_bounds(
         high = support(system, settings, direction, lexicographic=False)
         low = support(system, settings, -direction, lexicographic=False)
         if not high.success or not low.success:
-            raise RuntimeError("marginal support failed")
+            failed = low if high.success else high
+            raise _LPSupportFailure(f"marginal support failed: {failed.message}")
         upper.append(float(high.upper_value))
         lower.append(float(-low.upper_value))
     lo = np.maximum(np.asarray(lower, dtype=float), 0.0)
@@ -620,7 +670,8 @@ def portfolio_bounds(
     high = support(system, settings, direction, lexicographic=False)
     low = support(system, settings, -direction, lexicographic=False)
     if not high.success or not low.success:
-        raise RuntimeError("portfolio support failed")
+        failed = low if high.success else high
+        raise _LPSupportFailure(f"portfolio support failed: {failed.message}")
     return float(-low.value), float(high.value)
 
 
@@ -631,26 +682,11 @@ def scenario_feasible(
     L: float,
     tolerance: float = 1e-9,
 ) -> bool:
-    """Return whether some feasible measure attains crash targets ``(p, L)``."""
-    problem = system.problem
-    extra = sparse.csr_matrix(np.vstack([problem.p_target, problem.loss_target]))
-    A_eq = sparse.vstack([problem.A_eq, extra], format="csr")
-    b_eq = np.r_[problem.b_eq, float(p), float(L)]
-    result = solve_lp(
-        np.zeros(problem.p_target.size, dtype=float),
-        system.A_ub,
-        system.b_ub,
-        A_eq,
-        b_eq,
-        problem.bounds,
+    """Check crash targets ``(p, L)``, raising SolverFailure if inconclusive."""
+    return system_feasible(
+        system,
         settings,
-    )
-    return _valid_lp_solution(
-        result,
-        system.A_ub,
-        system.b_ub,
-        A_eq,
-        b_eq,
-        problem.bounds,
-        float(tolerance),
+        stage="scenario",
+        scenario=(float(p), float(L)),
+        tolerance=tolerance,
     )

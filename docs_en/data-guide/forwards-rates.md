@@ -1,10 +1,13 @@
-# Forward chain, rate units, spot
+# Forwards, rates and spot {#forward-chain-rate-units-spot}
 
-A cross-section needs a finite forward. Otherwise that `expiries()` row has
-`forward_source="none"` and `cross_section` will not select it. The rate is
-used for the discount \(D=\exp(-r\cdot\mathrm{days}/365)\) and for the
-parity forward. Spot is optional: mainly the `strike_scale="auto"`
-reference, a parity reference, and `cs.spot`.
+Every selected expiry needs a positive, finite forward. The interest rate
+determines the discount factor and enters the forward estimate from put–call
+parity.
+
+If no valid forward is available, `expiries()` reports `forward_source="none"` and
+`cross_section` skips that row. The discount factor is
+\(D=\exp(-r\cdot\mathrm{days}/365)\). An optional spot price provides a reference
+for strike scaling and parity and appears in `cs.spot`.
 
 Attach tables you already hold, or pass a constant rate / user forward.
 
@@ -14,13 +17,13 @@ Attach tables you already hold, or pass a constant rate / user forward.
 Unknown name: `SchemaError`.
 
 `Dataset._resolve_forward` **assembles** sources in that order, then
-`resolve_forward` takes the first finite value and returns
+`resolve_forward` takes the first positive finite value and returns
 `(value, source.name)`.
 
 | Name | When it is in the chain | Implementation |
 |---|---|---|
 | `table` | a forward table was passed at construction | `ForwardTable`, key `(date, expiry, am_settlement)` |
-| `column` | always attempted (needs a forward column on the option rows) | `ForwardColumn`: median `forward_price` by expiry and settlement |
+| `column` | always attempted (needs a forward column on the option rows) | `ForwardColumn`: median `forward_price` for the selected date, expiry, settlement, and root |
 | `parity` | a rate for that date and day count is available; a `ValueError` from the rate **skips** this link | `ParityForward` |
 
 `cross_section(..., forward=F)` replaces the resolved forward on the selected
@@ -40,6 +43,7 @@ Columns: date (option `date` aliases), expiry (`expiration` / `exdate` /
 settlement (`AMSettlement` / `am_settlement` / `am_set_flag` /
 `settlement`).
 
+- The settlement column accepts `AM` and `PM` as well as numeric `1` and `0`. Missing values stay unspecified.
 - Duplicate `(date, expiry, am_settlement)`: **keep last**.
 - Lookup with settlement: exact match first; if that settlement is absent, fall back to rows for that `(date, expiry)`.
 - Several rows and no settlement, or several matches: prefer `am_settlement==0` (PM), else the first row in the group (`_pm_or_first`).
@@ -50,10 +54,10 @@ are ignored. When that table classifies, `describe()["forwards"]=="table"`.
 
 ### `forward_price` column on the option file
 
-`ForwardColumn` **ignores the observation date** and aggregates a median by
-expiry (and settlement). If that column is all NaN for an expiry, that
-expiry has no column forward. Test variant `yyyymmdd_gz_column_forward` has
-no forward file, only the column; the chain lands on `"column"`.
+`Dataset` selects the observation date, expiry, settlement, and root before
+passing rows to `ForwardColumn`. Its median uses only positive finite values.
+If none remain, the next source in `forward_sources` is tried. When using
+`ForwardColumn` directly, supply a single day and root.
 
 ### Parity forward
 

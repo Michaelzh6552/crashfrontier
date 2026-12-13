@@ -1,14 +1,18 @@
-# Scenario check: is this point still compatible?
+# Scenario checks {#scenario-check-is-this-point-still-compatible}
 
-Given a crash-probability and expected-loss pair, `contains` decides geometrically first; if the point sits in the shell between inner and outer, `scenario_check` solves the program again. The script also demonstrates `portfolio_bound` on the risk-neutral model.
+Can the quoted options support a proposed crash probability and expected loss? A
+point between the inner and outer bounds may require a separate solve.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Use `contains` for the geometric test and `scenario_check` to resolve cases
+between the two bounds. The risk-neutral example also computes a payoff bound with
+`portfolio_bound`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `scenario.py` and run `python scenario.py`.
+Save the script as `scenario.py` and run `python scenario.py`.
 
 ```python
 import os
@@ -103,7 +107,7 @@ Returns a dictionary: `feasible`, `geometry`, `method` (`lp` or `socp`), `fronti
 
 `portfolio_bound(cs, K, u_prob, u_loss)` returns the normalized price interval \((-h(-u), h(u))\) of the linear crash payoff \(u_p 1\{X\le K\}+u_L(K-X)^+\). `u=(1,0)` is the marginal bound on crash probability and should match `prob_lo` / `prob_hi`. Passing `gamma=1` raises an error.
 
-The script writes no figures. Sample output:
+The script prints the following values.
 
 ```text
 inner centroid: feasible=True  geometry=inside  method=lp
@@ -115,10 +119,8 @@ portfolio_bound direction (1,0) = (0.0006565, 0.0069257)
 The 2020 point is close to a \(\gamma=2\) inner centroid `(0.1305, 0.0132)`. If you change `quote_set` or \(B\), recompute the centroid before checking.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/06_scenario_check.png" alt="Risk-neutral frontier used for scenario classification" loading="lazy">
-  <figcaption>
-    2017-07-05 → 2017-07-19 (14 days), K=0.90, γ=0 put wing. Scenario checks return a dictionary; this figure is the joint set they are classified against.
-  </figcaption>
+  <img src="../assets/images/examples/06_scenario_check.png" width="2202" height="967" alt="Risk-neutral frontier used for scenario classification" loading="lazy">
+  <figcaption>The risk-neutral frontier used to check scenarios for 5–19 July 2017. The calculation uses the put wing and K = 0.90.</figcaption>
 </figure>
 
 ## Options

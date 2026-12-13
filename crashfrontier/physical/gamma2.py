@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import linprog
 
+from crashfrontier._support_cap import filter_capped_quotes
 from crashfrontier.errors import SolverFailure
 from crashfrontier.geometry.normalize import BoxNormalizer
 from crashfrontier.physical.cones import moment_cone_order2, moment_cone_order3
@@ -15,7 +16,9 @@ from crashfrontier.physical.solve import (
     ConicOutcome,
     ConicSettings,
     bisect_feasible_bound,
+    certified_feasible,
     finite_expression,
+    max_constraint_violation,
     solve_with_rescue,
 )
 
@@ -23,8 +26,6 @@ __all__ = ["ConicPoint", "Gamma2Model", "RegularityWitness"]
 
 _REQUIRED_QUOTE_COLUMNS = ("x", "norm_l", "norm_u")
 _BOUNDARY_DECIMALS = 12
-_CAP_STRIKE_ATOL = 5e-12
-_POSITIVE_BID_TOLERANCE = 1e-10
 _THRESHOLD_MATCH_ATOL = 5e-12
 _CELL_STRIKE_TOLERANCE = 1e-11
 _BOUND_LOWER_TOLERANCE = 1e-6
@@ -34,7 +35,6 @@ _INTERIOR_MARGIN_CUTOFF = 1e-10
 _DEFAULT_MINIMUM_PROB_UPPER = 1e-4
 _M2_T_FLOOR = 1e-12
 _DEPTH_OBJECTIVE_SCALE = 100.0
-_CERTIFIED_INFEASIBLE = {cp.INFEASIBLE, cp.INFEASIBLE_INACCURATE}
 _TARGETS = ("prob", "loss")
 
 
@@ -107,15 +107,7 @@ class Gamma2Model:
             raise ValueError("at least two distinct quote strikes are required")
 
         cap = None if support_cap is None else float(support_cap)
-        if cap is not None:
-            if not np.isfinite(cap) or cap <= max(1.0, threshold):
-                raise ValueError("support_cap must be finite and exceed max(1, K)")
-            outside = panel["x"].ge(cap - _CAP_STRIKE_ATOL)
-            if bool((panel.loc[outside, "norm_l"] > _POSITIVE_BID_TOLERANCE).any()):
-                raise ValueError("positive call bid is incompatible with support cap")
-            panel = panel.loc[~outside].reset_index(drop=True)
-            if int(panel["x"].nunique()) < 2:
-                raise ValueError("support cap leaves fewer than two strikes")
+        panel = filter_capped_quotes(panel, cap, threshold)
 
         boundary_values = np.r_[0.0, panel["x"].to_numpy(dtype=float), threshold]
         if cap is not None:
@@ -141,12 +133,12 @@ class Gamma2Model:
         self.t = cp.Variable(nonneg=True, name="inverse_second_moment")
         self.atom = cp.Variable(nonneg=True, name="threshold_atom")
 
-        structural = [
+        mass_and_mean = [
             cp.sum(self.y[0, :]) == self.t,
             cp.sum(self.y[1, :]) == self.t,
-            cp.sum(self.y[2, :]) == 1.0,
         ]
-        structural.extend(self._cell_constraints(self.y, self.atom))
+        cells = self._cell_constraints(self.y, self.atom)
+        structural = mass_and_mean + [cp.sum(self.y[2, :]) == 1.0] + cells
         self.structural_constraints = list(structural)
 
         self.quote_calls: list[cp.Expression] = []
@@ -162,6 +154,15 @@ class Gamma2Model:
                     payoff >= float(bid) * self.t,
                     payoff <= float(ask) * self.t,
                 ]
+            )
+        # Only the unbounded cone admits t=0. Check that an ordinary measure
+        # exists before using that closure, with unit mass and a free second
+        # moment. The target bounds below apply only to the scaled problem.
+        self._unit_mass_problem: cp.Problem | None = None
+        if cap is None:
+            self._unit_mass_problem = cp.Problem(
+                cp.Minimize(0.0),
+                mass_and_mean + [self.t == 1.0] + cells + self.quote_constraints,
             )
         constraints = structural + self.quote_constraints
         below_second = cp.sum(self.y[2, : self.threshold_cell])
@@ -185,6 +186,31 @@ class Gamma2Model:
         )
         self._last_direction: np.ndarray | None = None
 
+    def _unit_mass_failure(self) -> ConicOutcome | None:
+        """Reuse a successful unscaled check across directions on the same panel."""
+        problem = self._unit_mass_problem
+        if problem is None:
+            return None
+        outcome = solve_with_rescue(
+            problem, problem.constraints, self.settings, warm_start=False
+        )
+        if not outcome.ok:
+            return outcome
+        # The cone violation tolerance can exceed a gap between disjoint
+        # quotes. Check prices in their original units at the solver tolerance.
+        if outcome.violation > self.settings.tolerance:
+            quote_error = max_constraint_violation(self.quote_constraints)
+            if quote_error > self.settings.tolerance:
+                return replace(
+                    outcome,
+                    ok=False,
+                    status="uncertified_quote_residual",
+                    value=float("nan"),
+                    violation=quote_error,
+                )
+        self._unit_mass_problem = None
+        return None
+
     def support(self, direction) -> ConicPoint:
         """Maximize ``direction · (prob, loss)`` over feasible scaled moments."""
         vector = np.asarray(direction, dtype=float).reshape(-1)
@@ -192,6 +218,9 @@ class Gamma2Model:
             raise ValueError(f"support direction must be a finite 2-vector: {vector}")
         scale = max(float(np.max(np.abs(vector))), 1.0)
         normalized = vector / scale
+        failure = self._unit_mass_failure()
+        if failure is not None:
+            return self._point_from_outcome(failure, normalized, scale=scale)
         self.direction.value = normalized
         warm_start = bool(
             self.settings.warm_start
@@ -288,6 +317,9 @@ class Gamma2Model:
 
     def interior_margin(self) -> tuple[bool, float, float, str]:
         """Largest uniform quote slack ``margin`` in the scaled call identities."""
+        failure = self._unit_mass_failure()
+        if failure is not None:
+            return False, float("nan"), failure.violation, failure.status
         margin = cp.Variable(nonneg=True, name="quote_margin")
         constraints = list(self.structural_constraints)
         lower = self.quotes["norm_l"].to_numpy(dtype=float)
@@ -317,6 +349,8 @@ class Gamma2Model:
 
     def m2_bounds(self) -> tuple[float, float, float]:
         """Interval ``(lo, hi, violation)`` for the physical second moment ``1/t``."""
+        if self._unit_mass_failure() is not None:
+            return float("nan"), float("nan"), float("inf")
         lower_problem = cp.Problem(cp.Minimize(self.t), self.constraints)
         upper_problem = cp.Problem(cp.Maximize(self.t), self.constraints)
         lower = solve_with_rescue(
@@ -548,6 +582,9 @@ class Gamma2Model:
 
     def scenario_feasible(self, prob: float, loss: float) -> bool:
         """Return whether some feasible measure attains ``(prob, loss)``."""
+        failure = self._unit_mass_failure()
+        if failure is not None:
+            return certified_feasible(failure, stage="unscaled quote")
         pinned = list(self.constraints) + [
             self.target == np.array([float(prob), float(loss)], dtype=float)
         ]
@@ -558,11 +595,7 @@ class Gamma2Model:
             self.settings,
             warm_start=False,
         )
-        if outcome.ok:
-            return True
-        if outcome.status in _CERTIFIED_INFEASIBLE:
-            return False
-        raise SolverFailure(f"scenario feasibility was not certified: {outcome.status}")
+        return certified_feasible(outcome, stage="scenario")
 
     def oracle(self, normalizer: BoxNormalizer) -> Callable[[np.ndarray], tuple[np.ndarray, float]]:
         """Unit-box support oracle ``u -> (x(u), h̄(u))`` for hull/grid reconstruction."""

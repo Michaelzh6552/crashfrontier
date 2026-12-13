@@ -1,9 +1,12 @@
-# Plot units and export
+# Plotting and export {#plot-units-and-export}
 
-Modules: `crashfrontier/plotting.py`, `export.py`. Plot sizes, units, labels,
-and palettes are defined in the package source.
+A figure may express loss in basis points while the corresponding CSV stores a
+decimal. The conversion takes place in the plotting layer.
 
-## Units (must be kept distinct)
+`crashfrontier/plotting.py` controls figure sizes, units, labels and colors.
+`crashfrontier/export.py` writes the result tables and JSON files.
+
+## Table and plot units {#units-must-be-kept-distinct}
 
 | Quantity | Tables / `summary()` / `scenario` | `plot_frontier` | `plot_conditional_depth` | `plot_time_series` |
 |---|---|---|---|---|
@@ -36,7 +39,7 @@ Scales are unchanged: `"bp"` is ×$10^4$, `"percent"` is ×100.
 `test_gamma0_axis_labels`, `test_gamma_positive_axis_labels`. Do not treat
 the three γ values as three colours of one indicator.
 
-## Style constants (source)
+## Style constants {#style-constants-source}
 
 Styles are set on the figure and its artists. Importing `plotting` does not
 change global `matplotlib.rcParams`.
@@ -112,8 +115,12 @@ so identical weights are not labeled on every quote.
 
 `plot_report`: 2×2 = quotes, joint set, depth, certificate or text summary.
 The summary states once that loss is in basis points (`1 bp = 0.01%`).
-Certificates are meaningful only at γ=0. CLI `--layout report --gamma 0`
-computes `binding_quotes(direction=(1,0))` itself.
+For `--layout report --gamma 0` the CLI computes the certificate in
+direction `(1, 0)` for the same layer as `plot_report`. Both select the
+layer with the most quotes, breaking ties by the later position in `SET_ORDER`.
+The certificate uses that layer’s quotes, support cap, constraint mode,
+budget, and strike count. If its value disagrees with the layer’s upper
+probability bound, export stops with `SolverFailure`.
 
 `plot_term_structure` / `plot_threshold_profile`: x-axis `days` or `K`,
 probability band on the left and depth band on the right. The band is light;

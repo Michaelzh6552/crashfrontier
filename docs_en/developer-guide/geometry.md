@@ -1,7 +1,10 @@
-# Geometry: inner convex hull, outer half-planes, and adaptive reconstruction
+# Frontier reconstruction {#geometry-inner-convex-hull-outer-half-planes-and-adaptive-reconstruction}
 
-Modules: `geometry/polygon.py`, `normalize.py`, `hull.py`, `grid.py`. Callers:
-`_SupportOracle` / `_PhysicalOracle` in `frontier.py`.
+A support calculation returns a point and a supporting line. Combining these
+across directions gives an inner polygon and an outer bound for the feasible set.
+
+`_SupportOracle` and `_PhysicalOracle` in `frontier.py` call the geometry routines
+in `geometry/polygon.py`, `normalize.py`, `hull.py` and `grid.py`.
 
 ## Coordinates
 
@@ -23,7 +26,7 @@ $$
 $$
 
 `raw_halfplane` is the inverse map. Defaults: `origin=lo`, `scale=hi-lo`. If
-either component is $\le\texttt{degenerate\_tolerance}$ ($10^{-10}$), the
+either component is $\le\mathrm{degenerate\_tolerance}$ ($10^{-10}$), the
 degenerate path is used and two-dimensional reconstruction is skipped. Nested
 γ>0 runs commonly reuse the `put_pair` box (`nested_frontiers`).
 
@@ -49,9 +52,14 @@ degenerate path is used and two-dimensional reconstruction is skipped. Nested
    most violated normal, at most 1000 steps.
 3. If the largest angular gap among normals is $\ge\pi-\mathrm{tol}$, the
    intersection is unbounded and a `ValueError` is raised.
-4. Initialise a square centred at that point with radius
-   $\max(\mathrm{tol},\mathrm{slack}_{\max}/\cos(\mathrm{gap}/2))\cdot(1+100\,\mathrm{tol})$
-   and clip by each half-plane. Empty set → `ValueError`.
+4. Center a square on that point and clip it by each half-plane. An empty
+   intersection raises `ValueError`.
+
+The initial square has radius
+
+$$
+\max(\mathrm{tol},\mathrm{slack}_{\max}/\cos(\mathrm{gap}/2))\cdot(1+100\,\mathrm{tol})
+$$
 
 `test_halfplane_intersection_unbounded_raises` covers the unbounded case.
 `nested_frontiers` falls back to successive `clip_polygon` on the current

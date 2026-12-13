@@ -1,14 +1,14 @@
-# Threshold profile: one cross-section, several K
+# Threshold profile {#threshold-profile-one-cross-section-several-k}
 
-`threshold_profile` holds the option cross-section fixed and varies the crash threshold. The script below computes the risk-neutral put wing on the 14-day cross-section of 2017-07-05 for \(K\in\{0.80,0.85,0.90,0.95\}\).
+Vary the crash threshold from 80% to 95% of the forward price while keeping the
+quotes fixed. The example uses puts with 14 days to expiry on 5 July 2017.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
-
-Save as `threshold_profile_run.py` and run `python threshold_profile_run.py`.
+Save the script as `threshold_profile_run.py` and run `python threshold_profile_run.py`.
 
 ```python
 import os
@@ -74,10 +74,8 @@ Default `put_wing`, all four thresholds on `2017-07-19`:
 The script writes `outputs/user-guide/threshold-profile.png` / `.pdf` and `outputs/user-guide/threshold-profile.csv`. The \(K=0.90\) row should match a single `compute_frontier(cs, 0.90)` on the same slice.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/08_threshold_profile.png" alt="Crash probability and conditional-depth profile across thresholds" loading="lazy">
-  <figcaption>
-    2017-07-05, 14-day cross-section, γ=0, K in {0.80, 0.85, 0.90, 0.95}.
-  </figcaption>
+  <img src="../assets/images/examples/08_threshold_profile.png" width="2202" height="942" alt="Crash probability and conditional-depth profile across thresholds" loading="lazy">
+  <figcaption>Risk-neutral bounds at four thresholds from 0.80 to 0.95 for the 14-day expiry on 5 July 2017.</figcaption>
 </figure>
 
 ## Options

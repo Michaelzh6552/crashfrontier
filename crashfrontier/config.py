@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Real
 
 from crashfrontier.physical.solve import ConicSettings
 
@@ -24,6 +25,15 @@ __all__ = [
     "SET_ORDER",
     "WEEKDAY_PRIORITY",
 ]
+
+
+def validate_gamma(value: object) -> int:
+    """Validate the model choice before integer conversion or cache lookup."""
+    if isinstance(value, str) and value.strip() in {"0", "1", "2"}:
+        return int(value)
+    if isinstance(value, Real) and not isinstance(value, bool) and value in (0, 1, 2):
+        return int(value)
+    raise ValueError(f"unsupported gamma {value!r}; expected 0, 1, or 2")
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,7 @@ import cvxpy as cp
 import numpy as np
 import pandas as pd
 
+from crashfrontier._support_cap import filter_capped_quotes
 from crashfrontier.errors import SolverFailure
 from crashfrontier.geometry.normalize import BoxNormalizer
 from crashfrontier.physical.gamma2 import ConicPoint
@@ -14,6 +15,7 @@ from crashfrontier.physical.solve import (
     ConicOutcome,
     ConicSettings,
     bisect_feasible_bound,
+    certified_feasible,
     finite_expression,
     solve_with_rescue,
 )
@@ -22,8 +24,6 @@ __all__ = ["Gamma1Model"]
 
 _REQUIRED_QUOTE_COLUMNS = ("x", "norm_l", "norm_u")
 _BOUNDARY_DECIMALS = 12
-_CAP_STRIKE_ATOL = 5e-12
-_POSITIVE_BID_TOLERANCE = 1e-10
 _THRESHOLD_MATCH_ATOL = 5e-12
 _CELL_STRIKE_TOLERANCE = 1e-11
 _BOUND_LOWER_TOLERANCE = 1e-6
@@ -34,7 +34,6 @@ _ZERO_WIDTH_TOLERANCE = 1e-12
 _ETA_UPPER = 0.5
 _DEFAULT_MINIMUM_PROB_UPPER = 1e-4
 _DEPTH_OBJECTIVE_SCALE = 100.0
-_CERTIFIED_INFEASIBLE = {cp.INFEASIBLE, cp.INFEASIBLE_INACCURATE}
 _TARGETS = ("prob", "loss")
 
 
@@ -68,15 +67,7 @@ class Gamma1Model:
             raise ValueError("at least two distinct quote strikes are required")
 
         cap = None if support_cap is None else float(support_cap)
-        if cap is not None:
-            if not np.isfinite(cap) or cap <= max(1.0, threshold):
-                raise ValueError("support_cap must be finite and exceed max(1, K)")
-            outside = panel["x"].ge(cap - _CAP_STRIKE_ATOL)
-            if bool((panel.loc[outside, "norm_l"] > _POSITIVE_BID_TOLERANCE).any()):
-                raise ValueError("positive call bid is incompatible with support cap")
-            panel = panel.loc[~outside].reset_index(drop=True)
-            if int(panel["x"].nunique()) < 2:
-                raise ValueError("support cap leaves fewer than two strikes")
+        panel = filter_capped_quotes(panel, cap, threshold)
 
         boundary_values = np.r_[0.0, panel["x"].to_numpy(dtype=float), threshold]
         if cap is not None:
@@ -309,11 +300,7 @@ class Gamma1Model:
             self.settings,
             warm_start=False,
         )
-        if outcome.ok:
-            return True
-        if outcome.status in _CERTIFIED_INFEASIBLE:
-            return False
-        raise SolverFailure(f"scenario feasibility was not certified: {outcome.status}")
+        return certified_feasible(outcome, stage="scenario")
 
     def oracle(self, normalizer: BoxNormalizer) -> Callable[[np.ndarray], tuple[np.ndarray, float]]:
         """Unit-box support oracle ``u -> (x(u), h̄(u))`` for hull/grid reconstruction."""

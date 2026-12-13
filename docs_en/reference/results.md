@@ -1,8 +1,10 @@
 # Results and schemas
 
-Return objects, table columns, units, status tokens, and serialization.
-Constructors for `compute_frontier` and friends are in the [Python API](api.md).
-Exceptions are in [exceptions](errors.md).
+Check the fields in a frontier, the units of an exported table and the meaning of
+a solver status. The [Python API](api.md) lists the functions that produce these
+results.
+
+See [Exceptions](errors.md) for failures that interrupt a calculation.
 
 ```python
 from crashfrontier import compute_frontier
@@ -173,6 +175,7 @@ Always present:
 | `statuses` | `list[str]` | `list[str]` |
 | `relaxed` | `True` if `mode="auto"` fell back | always `False` |
 | `budget` | slack budget or `None` | `None` |
+| `full_strike_count` | Shared strike count for slack weights, or `None` to use the layer’s own count | absent |
 | `minimum_slack` | `δ*` | `nan` |
 | `max_duality_gap` | max LP dual gap | `nan` |
 | `max_violation` | absent | max cone residual |
@@ -283,8 +286,9 @@ Returned by `binding_quotes`. Import:
 from crashfrontier.riskneutral import DualCertificate
 ```
 
-Defined only for `gamma=0`. The hard system is used when feasible;
-otherwise the slack-budget system is used and a warning is logged.
+Defined only for `gamma=0`. `mode="auto"` uses hard constraints when
+feasible and logs a warning on fallback. Use `mode="hard"` to require
+hard constraints or `mode="relaxed"` to certify a specific slack budget.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -333,13 +337,14 @@ structural constraint, then `threshold_atom`.
 
 `inside` is immediately feasible; `outside` is immediately infeasible;
 `boundary` is re-solved with an LP (`gamma=0`) or SOCP (`gamma>0`).
+An inconclusive boundary solve raises `SolverFailure`.
 
 ### portfolio_bound
 
 `tuple[float, float]` — normalized price interval `(-h(-u), h(u))` for
 payoff `u_p 1{X≤K} + u_L (K-X)^+`. Uses the **primal** support value, not
 the duality-gap envelope. `gamma` other than `0` raises `ValueError`.
-Support failure raises `RuntimeError`, not `SolverFailure`.
+Support failure raises `SolverFailure` and remains catchable as `RuntimeError`.
 
 ### nested_frontiers
 

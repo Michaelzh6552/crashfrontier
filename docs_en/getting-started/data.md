@@ -1,9 +1,7 @@
 # Market data
 
-After [install](install.md), point the library at tables from a licensed
-vendor extract or from files you already maintain. The package ships as code
-only — nothing in the install step downloads option quotes, forwards,
-interest rates, or any other market series.
+Use your own option quotes, forwards and rates. The [installation](install.md)
+includes the Python package. Market data must come from a separate source.
 
 ## OptionMetrics IvyDB US
 
@@ -84,7 +82,7 @@ If you omit `cache_dir`, the default is a `CACHE/` folder two levels above the f
 
 See [Large-file index](../data-guide/large-files.md).
 
-## Starting point A: a directory you already have
+## Load a directory {#starting-point-a-a-directory-you-already-have}
 
 Replace the path with the folder that holds your licensed extract or your own tables.
 
@@ -110,7 +108,7 @@ print(cs.filter_report)
 
 `cross_section` requires one of `expiry`, `days`, or `target_days`. Inspect `ds.expiries(date)` before pinning a contract. `describe()` reports the column map, strike scale, and which forward and rate sources were attached.
 
-## Starting point B: a DataFrame
+## Load a DataFrame {#starting-point-b-a-dataframe}
 
 No directory is required. Use this when quotes are already in memory.
 

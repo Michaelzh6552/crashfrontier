@@ -18,7 +18,14 @@ from crashfrontier.data.forwards import (
     ParityForward,
     resolve_forward,
 )
-from crashfrontier.data.parse import detect_date_format, detect_strike_scale, parse_dates, parse_numeric
+from crashfrontier.data.index import file_revision
+from crashfrontier.data.parse import (
+    detect_date_format,
+    detect_strike_scale,
+    parse_dates,
+    parse_numeric,
+    positive_number,
+)
 from crashfrontier.data.rates import open_rate_source
 from crashfrontier.data.readers import file_kind, peek_columns
 from crashfrontier.data.schema import ColumnMap, canonicalize
@@ -80,7 +87,7 @@ class Dataset:
         cache_dir: str | Path | None = None,
         memory_limit: int = DEFAULT_MEMORY_LIMIT,
     ) -> None:
-        self._dayfirst = dayfirst
+        self._requested_dayfirst = dayfirst
         self._cp_values = None if cp_values is None else dict(cp_values)
         self._rate_unit = rate_unit
         self._forward_names = _validate_forward_sources(forward_sources)
@@ -89,10 +96,11 @@ class Dataset:
         self._memory_limit = int(memory_limit)
         self._memory_inputs = _has_frame(options) or _has_frame(forwards) or _has_frame(rates) or _has_frame(spot)
         self._options_ref = None if _has_frame(options) else [str(path) for path in _as_option_paths(options)]
-        self._forwards_ref = None if _has_frame(forwards) else _path_ref(forwards)
-        self._rates_ref = None if _has_frame(rates) else _rate_ref(rates)
-        self._spot_ref = None if _has_frame(spot) else _path_ref(spot)
+        self._forwards_ref = forwards.copy() if _has_frame(forwards) else _path_ref(forwards)
+        self._rates_ref = rates.copy() if _has_frame(rates) else _rate_ref(rates)
+        self._spot_ref = spot.copy() if _has_frame(spot) else _path_ref(spot)
 
+        self._file_revisions = self._current_revisions()
         mapping = _resolve_column_map(options, column_map)
         self._source, self._column_map = open_option_source(
             options,
@@ -101,10 +109,11 @@ class Dataset:
             cache_dir=self._cache_dir,
             memory_limit=self._memory_limit,
         )
+        self._dayfirst = self._source.dayfirst
         self._option_files = _option_file_list(options, self._source)
-        self._forward_table = _open_forwards(forwards, dayfirst=dayfirst)
-        self._rate_source = open_rate_source(rates, dayfirst=dayfirst, unit=rate_unit)
-        self._spot = _open_spot(spot, dayfirst=dayfirst)
+        self._forward_table = _open_forwards(forwards, dayfirst=self._dayfirst)
+        self._rate_source = open_rate_source(rates, dayfirst=self._dayfirst, unit=rate_unit)
+        self._spot = _open_spot(spot, dayfirst=self._dayfirst)
 
         self._auto_strike_scale = isinstance(strike_scale, str)
         if self._auto_strike_scale:
@@ -114,7 +123,7 @@ class Dataset:
                 )
             self._strike_scale: float | None = None
         else:
-            self._strike_scale = float(strike_scale)
+            self._strike_scale = positive_number(strike_scale, "strike_scale")
         self._date_format: str | None = None
         self._meta_ready = False
         self._cached_stamp: pd.Timestamp | None = None
@@ -136,10 +145,13 @@ class Dataset:
         options = buckets.get("options", [])
         if not options:
             raise SchemaError(f"no option tables in directory {directory}")
-        forwards = kwargs.pop("forwards", _unique_file(buckets.get("forwards", []), "forwards"))
-        rates = kwargs.pop("rates", _rate_file(buckets))
-        spot = kwargs.pop("spot", _pick_spot(buckets.get("spot", [])))
-        return cls(options, forwards=forwards, rates=rates, spot=spot, **kwargs)
+        if "forwards" not in kwargs:
+            kwargs["forwards"] = _unique_file(buckets.get("forwards", []), "forwards")
+        if "rates" not in kwargs:
+            kwargs["rates"] = _rate_file(buckets)
+        if "spot" not in kwargs:
+            kwargs["spot"] = _pick_spot(buckets.get("spot", []))
+        return cls(options, **kwargs)
 
     @classmethod
     def from_frames(
@@ -194,22 +206,43 @@ class Dataset:
         if self._memory_inputs or self._options_ref is None:
             raise ValueError("in-memory option source cannot be serialized")
         self._ensure_meta()
-        payload = {
-            "options": list(self._options_ref or []),
+        payload = self._constructor_args()
+        payload["column_map"] = asdict(self._column_map)
+        payload["quote_filter"] = asdict(self._quote_filter)
+        payload["strike_scale"] = float(self._strike_scale)
+        return json.loads(json.dumps(payload, default=_json_default))
+
+    def _constructor_args(self) -> dict:
+        return {
+            "options": self._options_ref if self._options_ref is not None else self._source._frame,
             "forwards": self._forwards_ref,
             "rates": self._rates_ref,
             "spot": self._spot_ref,
-            "column_map": asdict(self._column_map),
-            "strike_scale": float(self._strike_scale),
-            "dayfirst": self._dayfirst,
+            "column_map": self._column_map,
+            "strike_scale": "auto" if self._auto_strike_scale else self._strike_scale,
+            "dayfirst": self._requested_dayfirst,
             "cp_values": self._cp_values,
             "rate_unit": self._rate_unit,
-            "forward_sources": list(self._forward_names),
-            "quote_filter": asdict(self._quote_filter),
-            "cache_dir": None if self._cache_dir is None else str(self._cache_dir),
-            "memory_limit": int(self._memory_limit),
+            "forward_sources": self._forward_names,
+            "quote_filter": self._quote_filter,
+            "cache_dir": self._cache_dir,
+            "memory_limit": self._memory_limit,
         }
-        return json.loads(json.dumps(payload, default=_json_default))
+
+    def _current_revisions(self) -> dict[str, tuple[int, ...]]:
+        files = {}
+        for source in (self._options_ref, self._forwards_ref, self._rates_ref, self._spot_ref):
+            for value in source if isinstance(source, list) else (source,):
+                if isinstance(value, str):
+                    path = Path(value).resolve()
+                    files[str(path)] = file_revision(path)
+        return files
+
+    def _series_snapshot(self) -> Dataset:
+        """Reopen changed files before selecting dates or consulting a checkpoint."""
+        if self._current_revisions() == self._file_revisions:
+            return self
+        return Dataset(**self._constructor_args())
 
     def describe(self) -> dict[str, object]:
         """Identified files, date format, strike scale, and auxiliary sources."""
@@ -269,6 +302,8 @@ class Dataset:
             return self._cached_rows.copy()
         self._ensure_meta()
         raw = self._source.rows(stamp)
+        # The source has resolved this day using the entire calendar.
+        raw[self._column_map.date] = stamp
         rows = canonicalize(
             raw,
             self._column_map,
@@ -294,7 +329,7 @@ class Dataset:
             n_rows = int(len(group))
             try:
                 forward, source = self._resolve_forward(
-                    rows, group, stamp, expiry_stamp, settlement, days, spot
+                    group, stamp, expiry_stamp, settlement, days, spot
                 )
             except MissingForwardError:
                 forward, source = float("nan"), "none"
@@ -358,7 +393,7 @@ class Dataset:
         spot_value = self._spot_value(stamp)
         days_value = int(chosen["days"])
         if forward is not None:
-            forward_value, forward_source = float(forward), "user"
+            forward_value, forward_source = positive_number(forward, "forward"), "user"
         else:
             forward_value, forward_source = float(chosen["forward"]), str(chosen["forward_source"])
         if rate is not None:
@@ -435,13 +470,12 @@ class Dataset:
         forward_col = self._column_map.forward_price
         if forward_col is not None and forward_col in raw.columns:
             values = parse_numeric(raw[forward_col]).dropna()
+            values = values[np.isfinite(values) & values.gt(0.0)]
             if not values.empty:
-                median = float(values.median())
-                if np.isfinite(median):
-                    return median
+                return float(values.median())
         if self._spot is not None:
             value = float(self._spot.spot(date))
-            if np.isfinite(value):
+            if np.isfinite(value) and value > 0.0:
                 return value
         return float("nan")
 
@@ -455,7 +489,6 @@ class Dataset:
 
     def _resolve_forward(
         self,
-        day_rows: pd.DataFrame,
         group_rows: pd.DataFrame,
         date: pd.Timestamp,
         expiry: pd.Timestamp,
@@ -469,7 +502,7 @@ class Dataset:
                 if self._forward_table is not None:
                     chain.append(self._forward_table)
             elif name == "column":
-                chain.append(ForwardColumn(day_rows, dayfirst=self._dayfirst))
+                chain.append(ForwardColumn(group_rows, dayfirst=self._dayfirst))
             elif name == "parity":
                 try:
                     rate_value, _source = self._rate_on(date, days)

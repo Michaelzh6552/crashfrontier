@@ -1,9 +1,10 @@
-# Dates, `dayfirst`, strike scaling, AM/PM
+# Dates, strikes and settlement {#dates-dayfirst-strike-scaling-ampm}
 
-Parsers: `parse_dates`, `detect_date_format`, `detect_strike_scale`,
-`parse_settlement` (`crashfrontier/data/parse.py`).
-`Dataset.describe()["date_format"]` and `["strike_scale"]` are the first
-place to check a bad read.
+If the trading dates or strike prices look wrong, check `date_format` and
+`strike_scale` in `Dataset.describe()` before selecting an expiry.
+
+The parsing functions in `crashfrontier/data/parse.py` are `parse_dates`,
+`detect_date_format`, `detect_strike_scale` and `parse_settlement`.
 
 ## Dates become midnight that calendar day
 
@@ -19,7 +20,7 @@ Order:
    - every value ∈ `[5000, 30000]`: SAS days, origin `1960-01-01`.
    - every value ∈ `[30000, 80000]`: Excel serial, origin `1899-12-30`.
    - else: `SchemaError: unrecognized numeric date values`.
-3. Strings: up to 200 nonempty unique samples; the **first** format in the tuple that parses every sample wins. `%b` is applied after `.str.title()` (`21JUL2021` / `21jul2021` both work).
+3. Strings: all distinct nonempty values; the **first** format in the tuple that parses every sample wins. `%b` is applied after `.str.title()` (`21JUL2021` / `21jul2021` both work).
 4. None match: `pd.to_datetime(..., errors="raise", dayfirst=bool(dayfirst))`, plus a warning.
 
 `DATE_FORMATS` (`test_date_formats_tuple_matches_spec`):
@@ -63,13 +64,19 @@ When both `%m/%d/%Y` and `%d/%m/%Y` accept the samples (and the `-` pair):
 day/month/year. `13/05/2021` and `17/01/2024` both parse that way with
 `dayfirst` left at `None`.
 
-`Dataset` and `from_quotes` apply the same `dayfirst` to the `date`/`expiry`
-**arguments** and to date columns in the table.
+`Dataset` infers a single order from the observation dates and expiries
+across the option files. The calendar, date lookups, and auxiliary tables
+use that order. For example, `13/06/2024` identifies `11/06/2024` as
+11 June. When all dates are ambiguous, set `dayfirst` explicitly or use
+ISO dates. `from_quotes` also considers the date and expiry arguments.
 
 ## Strike scaling: `strike_scale`
 
-`canonicalize` does `strike = strike / strike_scale`. Candidates are only
-`(1, 10, 100, 1000)`.
+Both scale detection and normalization strip dollar signs and thousands
+separators before parsing numbers. With a forward of `1000`, a median
+strike of `"880,000"` gives a scale of `1000` and a normalized median
+of `0.88`. Automatic detection considers `(1, 10, 100, 1000)`.
+Explicit strike scales and forwards must be finite and positive.
 
 `detect_strike_scale(strikes, reference_price)`:
 
@@ -78,12 +85,14 @@ day/month/year. `13/05/2021` and `17/01/2024` both parse that way with
 
 `Dataset(strike_scale="auto")` (the default) computes once on the **first**
 metadata need and caches it (`_ensure_meta`, `test_strike_scale_detected_once`).
-Reference-price chain (`_strike_reference`, using `available_dates()[0]`):
+On the first observation date, `_strike_reference` looks for a positive
+finite reference price in the following order.
 
-1. median of all forwards that day in the forward table (across expiries and settlements);
-2. else nonempty median of the options `forward_price` column;
-3. else spot that day;
-4. else NaN → the “no reference” branch.
+1. Median forward from the forward table across expiries and settlements.
+2. Median of valid values in the `forward_price` column of the option table.
+3. Spot price on the same day.
+
+If none is available, detection uses the median strike alone.
 
 OptionMetrics `strike_price` is typically index×1000. With a forward or
 spot in the usual index-point range, detection is `1000.0`.

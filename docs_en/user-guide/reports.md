@@ -1,14 +1,17 @@
-# Report page and common figures
+# Figures and reports {#report-page-and-common-figures}
 
-Plotting functions return a `matplotlib.figure.Figure`; `save_figure` writes it to disk. The script below uses the 2017 risk-neutral nest to produce left/right panels, a 2×2 report, a quote figure, and a conditional-depth figure.
+Plot the quotes and the frontier side by side, inspect conditional depth or
+combine the results in a four-panel report.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+The example uses three nested sets of SPX puts. Each plotting function returns a
+`matplotlib.figure.Figure`. Pass it to `save_figure` to write the image to disk.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `reports.py` and run `python reports.py`.
+Save the script as `reports.py` and run `python reports.py`.
 
 ```python
 import os
@@ -43,7 +46,12 @@ def main() -> None:
         sets=("put_pair", "local_eight", "put_wing"),
     )
     wing = fronts["put_wing"]
-    certificate = binding_quotes(cs, 0.90, direction=(1.0, 0.0), quote_set="put_wing")
+    certificate = binding_quotes(
+        cs, wing.K, quote_set=wing.quotes, mode=wing.mode,
+        budget=wing.diagnostics["budget"],
+        full_strike_count=wing.diagnostics["full_strike_count"],
+        support_cap=wing.support_cap,
+    )
 
     written = []
     written += save_figure(plot_frontier(fronts), output / "frontier", formats=("png",))
@@ -90,10 +98,8 @@ Term structure / threshold / time series have `plot_term_structure`, `plot_thres
 The script writes `outputs/user-guide/reports/frontier.png`, `depth.png`, `panels.png` / `.pdf`, `quotes.png`, `binding.png`, and `report.png` / `.pdf`. On the 2017-07-05 slice the default report title is `2017-07-05 → 2017-07-19 (14d), K=0.90`. Lower left is low probability and low loss. Navy, teal, and gold are the put pair, local eight, and put wing.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/05_full_report.png" alt="Full report with option quotes, joint frontier, conditional depth, and dual certificate" loading="lazy">
-  <figcaption>
-    2017-07-05 → 2017-07-19 (14 days), K=0.90, γ=0. Quote cross-section, nested joint set, conditional depth, and the dual certificate.
-  </figcaption>
+  <img src="../assets/images/examples/05_full_report.png" width="2802" height="2131" alt="Full report with option quotes, joint frontier, conditional depth, and dual certificate" loading="lazy">
+  <figcaption>SPX quotes, joint bounds, conditional depth and the dual certificate for 5–19 July 2017, with K = 0.90 and γ = 0.</figcaption>
 </figure>
 
 ## Options

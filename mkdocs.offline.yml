@@ -1,0 +1,6 @@
+INHERIT: ./mkdocs.yml
+site_dir: site_en
+site_url: ""
+repo_url: ""
+hooks:
+  - scripts/offline_hook.py

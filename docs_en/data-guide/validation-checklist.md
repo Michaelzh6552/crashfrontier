@@ -1,33 +1,30 @@
-# Ingest validation checklist
+# Validate a new data source {#ingest-validation-checklist}
 
-The first time you switch data (a new OptionMetrics extract, or your own
-broker/exchange export), do not jump to `frontier_series`. Work the steps
-below. Each has a runnable snippet and a result you should see. On failure,
-go back to the matching page; do not invent bid/ask so the later LP
-returns a solution.
+Before running a time series, check the headers, dates, strike scale and bid–ask
+prices on a single expiry. Trace discrepancies back to the source rows before
+fitting the model.
 
-Real-extract steps read `CRASHFRONTIER_DATA`. Header and unit checks use a
+The examples read the data path from `CRASHFRONTIER_DATA`. Header and unit checks use a
 temporary table or a fixed OptionMetrics header string. See
 [Market data](../getting-started/data.md).
 
-There is no `Dataset.from_files`. The entry points are `from_directory`,
-`Dataset(...)`, `from_frames`, and `from_quotes`. See [index.md](index.md).
+## 0. Choose a reader {#0-entry-point}
 
-## 0. Entry point
+Choose the [reader](index.md) that matches your file layout or in-memory table.
 
-| Symptom | Meaning |
+| Symptom | What to check |
 |---|---|
-| `AttributeError: type object 'Dataset' has no attribute 'from_files'` | that method does not exist |
-| `no option tables in directory ...` | you wrote `Dataset("/path/to/market-data")` and the options sit in `RAW_DATA/`. Use `from_directory` |
-| `describe()["forwards"] is None` while you have a forward file | constructor scanned a directory; auxiliary tables are not attached |
-| `multiple forwards tables` | two forward tables at the same level; pass `forwards=` |
-| `in-memory option source cannot be serialized` | `from_frames` `spec()`; a multi-process series falls back to `workers=1` |
+| `Dataset` has no attribute `from_files` | Use `Dataset.from_directory` for discovery or `Dataset(...)` for explicit paths. |
+| `no option tables in directory ...` | If the files are under `RAW_DATA/`, use `Dataset.from_directory` to include that subdirectory. |
+| `describe()["forwards"] is None` despite a forward file | Pass the forward path to the constructor or scan the directory with `from_directory`. |
+| `multiple forwards tables` | Specify the intended table with `forwards=`. |
+| `in-memory option source cannot be serialized` | A dataset built with `from_frames` has no file specification. The series runs with one worker. |
 
 ## 1. Headers and classification
 
-At least `date, expiry, cp_flag, strike, bid, ask` must map. The
-OptionMetrics 38-column header should hit `am_settlement`, not
-`am_set_flag`.
+Check that the header maps to `date`, `expiry`, `cp_flag`, `strike`, `bid`
+and `ask`. In the 38-column OptionMetrics example the settlement column
+is `am_settlement`.
 
 ```python
 from crashfrontier import ColumnMap
@@ -98,11 +95,9 @@ assert set(table.columns) == {
 }
 ```
 
-Check: `forward` is finite; rows with `days` in 7–120 should not all have
-`n_put_strikes` of 0; AM/PM are separate rows. A large `n_rows` with
-`n_put_strikes==0` is usually outside the window or a tight quote filter,
-not a reason to invent puts. On a typical SPX extract the same Friday can
-appear twice (PM/`SPXW` and AM/`SPX`); they are not merged.
+Check that `forward` is finite. If `n_rows` is large but `n_put_strikes`
+is zero, check the 7–120 day window and the quote filter. A Friday expiry
+can have separate rows for PM-settled SPXW and AM-settled SPX contracts.
 
 ## 4. Cross-section: `x`, filter report, source names
 
@@ -165,18 +160,20 @@ each `filter_report` count, and `kept`.
 
 - `kept==0`: first check a column swap (bid/ask reversed, `dayfirst`, strike scaling), then consider a looser quote filter.
 - Large `uncrossed`: the market is crossed, or the map is wrong. Do not batch `ask = bid`.
-- Solve raises `InfeasibleCrossSectionError`: record the day and the failure, then check the forward and settlement. A different quote set or a different day is a separate reported analysis, not a remedy for the failed one. Fabricated rows — synthetic bid/ask or Black-76 mids — invalidate the bound.
+- If the solver raises `InfeasibleCrossSectionError`, record the date and check
+  the forward and settlement. Retain the original market quotes. Replacing
+  them with synthetic prices or Black-76 midpoints changes the bounds.
 
 ## 8. Large files
 
-Uncompressed options CSV > 512 MiB:
+For uncompressed options CSV files over 512 MiB, check that
+`kind == "indexed_text"` and that the index records the resolved file
+path, revision and column settings. The index filename is `{stem}.index.json`
+or `{stem}-{hash}.index.json` when stems collide.
 
-- `kind=="indexed_text"`
-- `{stem}.index.json` (or `{stem}-{hash}.index.json` when stems collide) matches the file’s resolved path, `size`, and `mtime`
-- do not `pd.read_csv` the whole table then `from_frames`
-- do not raise `memory_limit` above the file size to “skip the index”
-
-A large `.csv.gz` is `chunk_scan`; decompress first.
+Pass file paths directly to the reader to avoid loading the entire table
+into memory. Large `.csv.gz` files use `chunk_scan`. Decompress them first
+if you need indexed access.
 
 ## 9. One day, then a panel
 
@@ -186,7 +183,7 @@ at `mode` (`hard` is the hard-constraint feasible case), quote count, and
 probability/loss scale. Then `term_structure` / `frontier_series`.
 `from_frames` + `workers>1` falls back to one process; that is expected.
 
-## 10. Custom-data loop (no vendor extract)
+## 10. Test with synthetic quotes {#10-custom-data-loop-no-vendor-extract}
 
 If you have no OptionMetrics, this table proves the entry point works.
 Bid/ask are only for a path test.

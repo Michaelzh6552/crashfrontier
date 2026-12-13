@@ -1,8 +1,8 @@
 # Exceptions
 
-Public exception types live in `crashfrontier.errors`. They are **not** in
-`crashfrontier.__all__`. Catch the base class for any package error; catch a
-subclass when the recovery action is specific.
+Import exceptions from `crashfrontier.errors`. Catch `CrashFrontierError` to
+handle package errors together, or catch a subclass when you can address a
+specific failure.
 
 ```python
 from crashfrontier.errors import (
@@ -17,9 +17,8 @@ from crashfrontier.errors import (
 ```
 
 `term_structure`, `threshold_profile`, and `frontier_series(..., on_error="skip")`
-also swallow `ValueError` (and `CrashFrontierError`) per item. Other public
-functions let `ValueError` and, in two risk-neutral helpers, `RuntimeError`
-propagate. See [untyped escapes](#untyped-escapes).
+record `ValueError` and `CrashFrontierError` in the affected row. Other public
+functions can propagate `ValueError`. See [untyped escapes](#untyped-escapes).
 
 ## Hierarchy
 
@@ -62,7 +61,8 @@ Typical causes:
 | Call | Condition |
 |---|---|
 | `ColumnMap.detect` | Required field missing; unknown override name; override column not in the header |
-| `Dataset(...)` / `from_directory` | Not a directory; no option tables; mixed/ambiguous forwards, rates, or spot files; `strike_scale` is a string other than `"auto"`; unknown `forward_sources` name; `column_map` is neither `ColumnMap` nor `dict`; `rates=True`/`False` |
+| `Dataset(...)` / `from_directory` | Not a directory; no option tables; mixed/ambiguous forwards, rates, or spot files; invalid `strike_scale` (use `"auto"` or a positive finite number); unknown `forward_sources` name; `column_map` is neither `ColumnMap` nor `dict`; `rates=True`/`False` |
+| `CrossSection.from_quotes` | Nonpositive or nonfinite `forward` or `strike_scale` |
 | `Dataset.option_rows` / `cross_section` | Date string cannot be parsed |
 | Readers / rates / forwards / spot | Unrecognized file type, `cp_flag`, settlement, numeric date, or rate unit |
 
@@ -109,13 +109,13 @@ no candidates.
 MissingForwardError(*args)
 ```
 
-No source in `forward_sources` returned a finite forward. Import:
+No source in `forward_sources` returned a positive finite forward. Import:
 `crashfrontier.errors`. Attributes: message only.
 
 Raised by the forward resolver when every configured source fails.
 `Dataset.expiries` **catches** it and writes `forward=nan`,
 `forward_source="none"`. `Dataset.cross_section` then drops that expiry
-(candidates require a finite forward) and raises `NoEligibleExpiryError`
+(candidates require a positive finite forward) and raises `NoEligibleExpiryError`
 if nothing remains.
 
 ## InfeasibleCrossSectionError
@@ -174,17 +174,16 @@ except InfeasibleCrossSectionError as exc:
 SolverFailure(*args)
 ```
 
-An LP or conic support solve did not return a usable solution. Import:
-`crashfrontier.errors`. Attributes: message only.
+An LP or conic solve failed to return a usable solution. The message
+identifies the failed step and gives the available solver details.
 
-Raised when:
-
-- a support oracle used by hull/grid reconstruction fails
-- physical marginal bounds are non-finite after a feasible certificate
-- `binding_quotes` support fails
-
-The message includes the raw `(prob, loss)` direction or the
-`gamma` / `quote_set` pair.
+- A time limit, unavailable solver or failed numerical check can leave
+  feasibility unresolved. In this case `mode="auto"` stops and
+  `scenario_check` raises `SolverFailure`.
+- A failed support solve during reconstruction, marginal bounds,
+  `portfolio_bound` or `binding_quotes` also raises `SolverFailure`.
+  Existing `RuntimeError` handlers still catch the risk-neutral marginal
+  and portfolio support failures.
 
 ## Untyped escapes {#untyped-escapes}
 
@@ -192,7 +191,8 @@ These are not `CrashFrontierError` subclasses but do leave public functions.
 
 | Exception | Public call | Typical message / cause |
 |---|---|---|
-| `ValueError` | `compute_frontier` | `unsupported gamma`; `unrecognized reconstruction method`; `unrecognized constraint mode`; `unknown quote set`; `unknown design`; `at least two distinct quote strikes are required`; `K must lie strictly between zero and one` (`gamma>0`); `support_cap must be finite and exceed max(1, K)` (`gamma>0`) |
+| `ValueError` | `compute_frontier` | `unsupported gamma`, `unrecognized reconstruction method`, `unrecognized constraint mode`, `unknown quote set`, `unknown design`, `at least two distinct quote strikes are required`, `K must lie strictly between zero and one` (`gamma>0`) |
+| `ValueError` | `compute_frontier` with a finite cap | Cap at or below `max(1, K)`, fewer than two distinct strikes below the cap, or an incompatible call interval at or above the cap for `gamma>0` |
 | `ValueError` | `nested_frontiers` | `sets must contain at least one quote-set name`; same as `compute_frontier` |
 | `ValueError` | `portfolio_bound` / `binding_quotes` | `... is defined for gamma=0` |
 | `ValueError` | `Dataset.cross_section` | `cross_section requires expiry, days, or target_days` |
@@ -202,13 +202,6 @@ These are not `CrashFrontierError` subclasses but do leave public functions.
 | `ValueError` | `plot_time_series` | `value must be 'prob', 'loss', or 'depth'` |
 | `ValueError` | `plot_frontier` | `loss_unit must be 'bp' or 'percent'` |
 | `ValueError` | empty `fronts` mapping/sequence in plotting | `fronts is empty` |
-| `RuntimeError` | `portfolio_bound` | `portfolio support failed` |
-| `RuntimeError` | `compute_frontier` (`gamma=0`) | `marginal support failed` (from the axis-bound LPs) |
-
-`portfolio_bound` does **not** raise `SolverFailure`. `binding_quotes` does.
-
-Batch tables record `CrashFrontierError` and `ValueError` in the `error`
-column. `RuntimeError` from a worker is not converted to an `error` row.
 
 ## Error-to-action {#lookup}
 
@@ -225,7 +218,7 @@ column. `RuntimeError` from a worker is not converted to an `error` row.
 | Default physical `full_otm` + `support_cap=5` | `InfeasibleCrossSectionError` | Retry `quote_set="put_wing"` and/or `support_cap=None` |
 | Nested physical run dies at `full_otm` | `InfeasibleCrossSectionError` | Pass `sets=("put_pair", "local_eight", "put_wing")` so `full_otm` is omitted |
 | `K` is `0` or `1` at `gamma>0` | `ValueError` | Physical models require `0 < K < 1` |
-| `support_cap=1.0` at `gamma>0` | `ValueError` | Cap must exceed `max(1, K)` |
+| `support_cap=1.0` at any `gamma` | `ValueError` | Cap must exceed `max(1, K)` |
 | Support / cone failure mid-reconstruction | `SolverFailure` | Retry `method="grid"` or looser `GridSettings`; install `crashfrontier[solvers]` for ECOS/SCS |
 | `workers>1` on `Dataset.from_frames` | warning, then `workers=1` | File-backed `Dataset` so `spec()` can pickle paths |
 | One tenor/date fails in a batch | `error` column | Filter `table[table["error"].eq("")]`; the call does not abort unless `on_error="raise"` |

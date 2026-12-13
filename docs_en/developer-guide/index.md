@@ -1,30 +1,28 @@
 # Developer guide
 
-This guide is for people who change the code, attach data sources, or check
-numerical behaviour. It tracks the current package sources and `tests/`.
+Follow a quote from the data reader to the optimization problem, then see how the
+package recovers the frontier and checks its numerical accuracy.
 
-Package version: `crashfrontier.__version__ == "0.1.0"`. Public entry points
-live in `crashfrontier/__init__.py`.
+The public interface for version 0.1.1 is defined in `crashfrontier/__init__.py`.
 
 ## How to read it
 
 | Task | Start here |
 |---|---|
-| Who calls whom | [architecture.md](architecture.md) |
-| Quote I/O or cross-section construction | [data-pipeline.md](data-pipeline.md) |
-| γ=0 LP / dual certificates | [risk-neutral.md](risk-neutral.md) |
-| γ=1/2 SOCP | [physical.md](physical.md) |
-| Convex hull / grid reconstruction | [geometry.md](geometry.md) |
-| Depth plot vs summary depth vs certified endpoints | [depth-transform.md](depth-transform.md) |
-| Figures or CSV/JSON | [plotting-export.md](plotting-export.md) |
-| Tenor / time-series parallelism | [series-parallel.md](series-parallel.md) |
-| Tests or tolerances | [testing-numerics.md](testing-numerics.md) |
-| New quote sets, γ, or reconstruction methods | [extending.md](extending.md) |
+| Module dependencies | [Architecture](architecture.md) |
+| Quote I/O or cross-section construction | [Data pipeline](data-pipeline.md) |
+| γ=0 LP / dual certificates | [Risk-neutral LP](risk-neutral.md) |
+| γ=1 or γ=2 SOCP | [Physical SOCP](physical.md) |
+| Convex hull / grid reconstruction | [Geometry](geometry.md) |
+| Depth plot vs summary depth vs certified endpoints | [Depth transform](depth-transform.md) |
+| Figures or CSV/JSON | [Plotting and export](plotting-export.md) |
+| Tenor / time-series parallelism | [Series and parallelism](series-parallel.md) |
+| Tests or tolerances | [Tests and numerics](testing-numerics.md) |
+| New quote sets, γ, or reconstruction methods | [Extension points](extending.md) |
 
 User-facing walkthroughs are [Getting started](../getting-started/install.md)
 and [Examples](../examples/index.md). Signatures are in the
-[Python API](../reference/api.md). This guide documents the internals behind
-those pages rather than repeating their recipes.
+[Python API](../reference/api.md).
 
 ## What the package does
 
@@ -85,7 +83,7 @@ $$
 
 Tables and `Frontier.summary()` use `prob` / `loss` / `depth` for both
 coordinate systems. Plot axes change symbols with γ; see
-[plotting-export.md](plotting-export.md).
+[Plotting and export](plotting-export.md).
 
 ## Main call chain
 

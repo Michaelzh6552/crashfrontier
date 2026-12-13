@@ -28,7 +28,7 @@ from crashfrontier.plotting import (
 )
 from crashfrontier.series import frontier_series, term_structure, threshold_profile
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "Dataset",

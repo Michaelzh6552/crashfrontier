@@ -1,8 +1,11 @@
 # Extension points
 
-Change behaviour through the existing hooks. Do not duplicate quote rules in
-`cli.py` or `plotting.py`. γ is only `{0,1,2}`; a new kernel must update the
-façade, the model, the tests, and the CLI `choices` together.
+Keep quote selection in the data layer so the command line, plots and solvers all
+use the same rows. A new pricing kernel also requires changes to the model and
+public interface.
+
+The supported values of γ are 0, 1 and 2. When adding a kernel, update the model,
+public API, tests and CLI `choices` together.
 
 ## Hook map
 

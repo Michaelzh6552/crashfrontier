@@ -1,14 +1,16 @@
-# Term structure: one day, several expiries
+# Term structure {#term-structure-one-day-several-expiries}
 
-`term_structure` computes several expiries on one observation date and returns a summary table plus a collection of `Frontier` objects. The script below uses observation date **2017-07-05** and the risk-neutral put wing at target 7, 14, and 30 days.
+Compare the bounds across expiries on a single trading date. The example uses the
+SPX put wing on 5 July 2017 and targets 7, 14 and 30 days to expiry.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+`term_structure` returns a summary table and the corresponding `Frontier` objects.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `term_structure_run.py` and run `python term_structure_run.py`.
+Save the script as `term_structure_run.py` and run `python term_structure_run.py`.
 
 ```python
 import os
@@ -78,10 +80,8 @@ The 7 / 14 / 30 tenors all succeed:
 The script writes `outputs/user-guide/term-structure.png` / `.pdf` and `outputs/user-guide/term-structure.csv`.
 
 <figure class="cf-example-figure">
-  <img src="../assets/images/examples/07_term_structure.png" alt="Crash probability and conditional-depth term structure" loading="lazy">
-  <figcaption>
-    2017-07-05, γ=0, K=0.90, target tenors 7, 14, and 30 days. The package does not include these quotes.
-  </figcaption>
+  <img src="../assets/images/examples/07_term_structure.png" width="2202" height="942" alt="Crash probability and conditional-depth term structure" loading="lazy">
+  <figcaption>Risk-neutral bounds on 5 July 2017 for target maturities of 7, 14 and 30 days, with K = 0.90.</figcaption>
 </figure>
 
 With the default `tenors=(7, 14, 30, 60, 90)`, whether 60 and 90 find a match depends on the expiries in your extract. If two tenors land on the same expiry you will see `expiry already used`.

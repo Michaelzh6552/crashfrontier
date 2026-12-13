@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crashfrontier"
-version = "0.1.0"
+version = "0.1.1"
 description = "Crash frontiers from option bid-ask quotes: joint bounds on crash probability and conditional depth under risk-neutral and power-utility measures"
 readme = "README.md"
 authors = [{name = "Jirong Zhuang", email = "yc27478@um.edu.mo"}]

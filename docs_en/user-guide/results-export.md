@@ -1,14 +1,17 @@
-# Results, units, and export
+# Export results {#results-units-and-export}
 
-`write_frontier` writes CSV/JSON; `save_figure` writes images. The script below exports the 2017 three-layer nest and converts raw decimals to percents and basis points (bp) with pandas. 1 basis point = 0.01 percentage points = 0.0001; 100 bp = 1%.
+Save the frontier as CSV and JSON, then use pandas to express probability and
+depth as percentages and expected loss in basis points.
 
 ## Run
 
-Point `CRASHFRONTIER_DATA` at your quote directory. See [Market data](../getting-started/data.md).
+Use `write_frontier` for data and `save_figure` for plots. In the output tables,
+one basis point corresponds to `0.0001` and 100 basis points to `0.01`.
 
-The dates in the listing are sample dates. They must exist in that folder; otherwise pick a date from `ds.available_dates()`.
+Set `CRASHFRONTIER_DATA` to your [quote directory](../getting-started/data.md).
+If a sample date is missing, choose one from `ds.available_dates()`.
 
-Save as `results_export.py` and run `python results_export.py`.
+Save the script as `results_export.py` and run `python results_export.py`.
 
 ```python
 import os
@@ -30,7 +33,13 @@ def main() -> None:
         gamma=0,
         sets=("put_pair", "local_eight", "put_wing"),
     )
-    certificate = binding_quotes(cs, 0.90, direction=(1.0, 0.0))
+    wing = fronts["put_wing"]
+    certificate = binding_quotes(
+        cs, wing.K, quote_set=wing.quotes, mode=wing.mode,
+        budget=wing.diagnostics["budget"],
+        full_strike_count=wing.diagnostics["full_strike_count"],
+        support_cap=wing.support_cap,
+    )
     paths = write_frontier(
         fronts,
         stem,
@@ -165,4 +174,4 @@ The readable put-wing row is about probability 0.066%–0.693%, loss 1.12–1.75
 - **Feeding the readable table back into `contains`.** Percents and bp are two orders of magnitude off.
 - **Looking for a `plot` field in the JSON.** There is none. Figures are saved separately.
 - **Comparing `*_summary.csv` files with different `support_cap` and no label.** Those are different identification problems.
-- **Replacing certified intervals with min/max of vertex `loss/prob` when `depth` is NaN.** The report should say “geometric ratio, uncertified.”
+- **Replacing certified intervals with min/max of vertex `loss/prob` when `depth` is NaN.** Label these values as uncertified geometric ratios.

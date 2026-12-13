@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from crashfrontier.data.filters import NORMALIZED_RULES, ROW_RULES, QuoteFilter
-from crashfrontier.data.parse import parse_dates
+from crashfrontier.data.parse import infer_dayfirst, parse_dates, positive_number
 from crashfrontier.data.schema import ALIASES, ColumnMap, canonicalize, normalize_name
 
 __all__ = ["CrossSection", "build_cross_section"]
@@ -117,18 +117,21 @@ class CrossSection:
         quote_filter: QuoteFilter = QuoteFilter(),
     ) -> CrossSection:
         """Build a cross-section from a user table of quotes for one date and expiry."""
-        date_stamp = _as_timestamp(date, dayfirst=dayfirst)
-        expiry_stamp = _as_timestamp(expiry, dayfirst=dayfirst)
         frame = quotes.copy()
         mapping = column_map
         if mapping is None:
-            frame = _fill_missing_date_expiry(frame, date_stamp, expiry_stamp)
+            frame = _fill_missing_date_expiry(frame, date, expiry)
             mapping = ColumnMap.detect(frame.columns)
         else:
             if mapping.date not in frame.columns:
-                frame[mapping.date] = date_stamp
+                frame[mapping.date] = date
             if mapping.expiry not in frame.columns:
-                frame[mapping.expiry] = expiry_stamp
+                frame[mapping.expiry] = expiry
+        dayfirst = infer_dayfirst(
+            [date, expiry], frame[mapping.date], frame[mapping.expiry], dayfirst=dayfirst
+        )
+        date_stamp = _as_timestamp(date, dayfirst=dayfirst)
+        expiry_stamp = _as_timestamp(expiry, dayfirst=dayfirst)
         had_settlement = mapping.am_settlement is not None
         canonical = canonicalize(
             frame,
@@ -151,7 +154,7 @@ class CrossSection:
             date=date_stamp,
             expiry=expiry_stamp,
             am_settlement=settlement,
-            forward=float(forward),
+            forward=forward,
             forward_source="user",
             rate=float(rate),
             rate_source="user",
@@ -178,7 +181,7 @@ def build_cross_section(
     expiry_stamp = _as_timestamp(expiry)
     days = int((expiry_stamp - date_stamp).days)
     tau = days / _DAYS_PER_YEAR
-    forward_value = float(forward)
+    forward_value = positive_number(forward, "forward")
     rate_value = float(rate)
     discount = math.exp(-rate_value * tau)
     filtered, row_report = quote_filter.apply_rows(rows)
@@ -210,7 +213,7 @@ def _normalize(rows: pd.DataFrame, forward: float, discount: float) -> pd.DataFr
     bid = rows["bid"].to_numpy(dtype=float, copy=False)
     ask = rows["ask"].to_numpy(dtype=float, copy=False)
     flags = rows["cp_flag"].to_numpy()
-    scale = discount * forward
+    scale = positive_number(discount * forward, "discounted forward")
     x_values = strike / forward
     log_moneyness = np.full(x_values.shape, np.nan)
     positive = x_values > 0.0

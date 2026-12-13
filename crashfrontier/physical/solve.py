@@ -7,6 +7,8 @@ import cvxpy as cp
 import numpy as np
 from cvxpy.constraints.second_order import SOC
 
+from crashfrontier.errors import SolverFailure
+
 warnings.filterwarnings(
     "ignore",
     message=r"Solution may be inaccurate.*",
@@ -39,11 +41,6 @@ _DEPTH_CUT_TOLERANCE = 1e-8
 _DEPTH_BRACKET_TOLERANCE = 1e-6
 _DEPTH_BISECTION_LIMIT = 40
 _INFEASIBLE_STATUSES = {cp.INFEASIBLE, cp.INFEASIBLE_INACCURATE}
-_FAILURE_STATUSES = {
-    _SOLVER_ERROR,
-    _UNCERTIFIED_INACCURATE,
-    _UNCERTIFIED_INFEASIBLE,
-}
 
 
 @dataclass(frozen=True)
@@ -120,7 +117,7 @@ def solve_with_rescue(
     primary solver and then try installed fallbacks. Two inaccurate optimal
     values are accepted only when they agree within
     ``objective_tolerance * (1+|v|)``. Infeasibility is accepted only for a
-    definitive ``INFEASIBLE`` status, or when a second attempt also returns
+    definitive ``INFEASIBLE`` status, or when a different solver also returns
     ``INFEASIBLE_INACCURATE``. A later optimal result replaces an inaccurate
     infeasibility. ``ok`` also requires a finite value and a violation within
     tolerance. Variable values on ``problem`` are restored to the chosen attempt.
@@ -186,6 +183,22 @@ def solve_with_rescue(
     return replace(first, ok=False, value=float("nan"), status=status)
 
 
+def certified_feasible(outcome, *, stage: str) -> bool:
+    """Interpret a feasibility result after rescue and any point validation.
+
+    Rescue changes a lone inaccurate infeasibility to an uncertified status.
+    Only a cross-confirmed result retains INFEASIBLE_INACCURATE.
+    """
+    if outcome.ok:
+        return True
+    if outcome.status in _INFEASIBLE_STATUSES:
+        return False
+    raise SolverFailure(
+        f"{stage} feasibility was not certified "
+        f"(solver={outcome.solver}, status={outcome.status}, violation={outcome.violation:g})"
+    )
+
+
 def finite_expression(expression) -> float | None:
     """Finite scalar value of a solved CVXPY expression, if one is available."""
     raw = getattr(expression, "value", None)
@@ -214,14 +227,14 @@ def depth_cut_decision(
     ``tolerance``. A loose constraint residual does not count as extra depth.
     """
     status = str(outcome.status)
-    if status in _FAILURE_STATUSES:
-        return "failure"
-    if status in _INFEASIBLE_STATUSES or status == _UNCERTIFIED_INACCURATE:
+    if status in _INFEASIBLE_STATUSES:
         return "rejected"
+    if not outcome.ok:
+        return "failure"
     meets = _depth_cut_met(achieved, sense, mid, tolerance)
     if meets is False:
         return "rejected"
-    if outcome.ok and (meets is True or float(outcome.violation) <= tolerance):
+    if meets is True or float(outcome.violation) <= tolerance:
         return "attained"
     if status in {cp.OPTIMAL, cp.OPTIMAL_INACCURATE, _CERTIFIED_INACCURATE}:
         return "rejected"
@@ -385,12 +398,12 @@ def _attempt(
             verbose=False,
             **solver_options(name, settings),
         )
-    except cp.error.SolverError:
+    except (cp.error.SolverError, TimeoutError) as exc:
         return (
             ConicOutcome(
                 ok=False,
                 value=float("nan"),
-                status=_SOLVER_ERROR,
+                status=cp.USER_LIMIT if isinstance(exc, TimeoutError) else _SOLVER_ERROR,
                 solver=name,
                 violation=float("inf"),
                 iterations=None,

@@ -1,13 +1,15 @@
-# Command-line appendix
+# Command line {#command-line-appendix}
 
-The entry point is `crashfrontier` (`crashfrontier.cli:main`). It calls the
-same objects as the [Python API](api.md): `Dataset`, `compute_frontier`,
-`nested_frontiers`, `scenario_check`, `binding_quotes`, `term_structure`,
-`frontier_series`, `write_frontier`.
+The `crashfrontier` command uses the same data readers and solvers as the [Python
+API](api.md). Run `crashfrontier --help` to list the available commands.
 
-Result schemas: [results](results.md). Exceptions: [exceptions](errors.md).
-Solver settings are **not** exposed as flags; use the Python API
-([configuration](configuration.md)).
+The entry point is `crashfrontier.cli:main`. It calls `Dataset`,
+`compute_frontier`, `nested_frontiers`, `scenario_check`, `binding_quotes`,
+`term_structure`, `frontier_series` and `write_frontier`.
+
+The CLI returns the same [results](results.md) and reports the same
+[exceptions](errors.md) as the package. Use the Python API to customize
+[solver settings](configuration.md).
 
 On error the CLI prints `error: ...` to stderr and exits with code `1`.
 `CrashFrontierError`, `ImportError`, `ValueError`, and `OSError` are caught.
@@ -52,7 +54,7 @@ directory, that directory is used. Public examples pass `--data` explicitly.
 | `--forwards` / `--rates` / `--spot` | Forwards, rates, and spot. `--rates` may be a path or a numeric constant (already decimal) |
 | `--strike-scale` | `auto` (default) or a positive scale |
 | `--dayfirst` | Ambiguous dates are day/month/year |
-| `--rate-unit` | `percent` (default, divide file/frame rates by 100) or `decimal` |
+| `--rate-unit` | `percent` (default) or `decimal` for ordinary rate series. Zero curves with `days` always use percent. Numeric constants are decimal |
 | `--column NAME=RAW` | Canonical column name to raw column name; repeatable |
 | `--cache DIR` | **Date-index** directory. If omitted, the CLI uses `<first-option-file>/../../CACHE` |
 | `--no-volume-filter` | Same as `QuoteFilter.permissive()` (`min_volume=0`) |
@@ -83,7 +85,7 @@ Model flags on `frontier`:
 | `--method` | `auto` / `hull` / `grid` |
 | `--mode` | `auto` / `hard` / `relaxed` (slack fallback exists only for `gamma=0`) |
 | `--p0` | Probability cutoff for transformed area and conditional-depth plots, default `1e-4` |
-| `--layout` | `panels` (default) or `report`; the dual certificate is computed only when `--gamma 0` and `report` |
+| `--layout` | `panels` (default) or `report`; `report` with `--gamma 0` certifies the displayed layer with the most quotes, using that layer’s constraint mode and budget |
 | `--out` | Output stem |
 | `--formats` | Figure formats, default `pdf,png` |
 | `--export` | For example `csv,json`; **must** be given together with `--out` |

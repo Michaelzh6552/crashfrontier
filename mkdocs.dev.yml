@@ -1,0 +1,3 @@
+INHERIT: ./mkdocs.yml
+# Local preview only: serve at the server root instead of /crashfrontier/.
+site_url: http://localhost:7100/

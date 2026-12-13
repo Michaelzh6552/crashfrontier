@@ -1,12 +1,18 @@
 # Configuration
 
-Solver dataclasses and the packaged defaults that public functions use when
-you omit a keyword. Import settings from the package root; import the
-`DEFAULT_*` constants from `crashfrontier.config` (they are not in
-`crashfrontier.__all__`).
+The solver settings control tolerances, search limits and fallback behavior.
+Import the settings classes from `crashfrontier` and the default constants from
+`crashfrontier.config`.
+
+This example selects an expiry near 30 days on the last trading date in [your data
+directory](../getting-started/data.md).
 
 ```python
-from crashfrontier import LPSettings, GridSettings, ConicSettings, compute_frontier
+import os
+from crashfrontier import Dataset, LPSettings, GridSettings, ConicSettings, compute_frontier
+
+ds = Dataset.from_directory(os.environ["CRASHFRONTIER_DATA"])
+cs = ds.cross_section(ds.available_dates()[-1], target_days=30)
 
 frontier = compute_frontier(
     cs,
@@ -165,8 +171,8 @@ Not solver settings, but they change the program:
 | Knob | Default | Effect |
 |---|---|---|
 | `QuoteFilter` | `min_volume=1`, days `[7, 120]`, uncrossed book | Rows that never reach `compute_frontier` |
-| `rate_unit` | `"percent"` | File/frame rates are divided by 100. A **numeric** `rates=0.02` is already decimal and ignores `rate_unit` |
-| `forward_sources` | `("table", "column", "parity")` | First finite forward wins |
+| `rate_unit` | `"percent"` | Applies to ordinary rate series. Zero curves with a `days` column always use percent. Numeric constants such as `rates=0.02` are decimal |
+| `forward_sources` | `("table", "column", "parity")` | First positive finite forward wins |
 | `strike_scale` | `"auto"` on `Dataset`; `1.0` on `CrossSection.from_quotes` | `auto` chooses among `1, 10, 100, 1000` so median strike matches a reference price |
 
 See [Python API](api.md#data) and the [data guide](../data-guide/index.md).

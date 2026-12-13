@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from crashfrontier.data.parse import parse_dates, parse_numeric
+from crashfrontier.data.parse import infer_dayfirst, parse_dates, parse_numeric
 from crashfrontier.data.readers import read_table
 from crashfrontier.data.schema import ALIASES, normalize_name
 from crashfrontier.errors import SchemaError
@@ -31,8 +31,9 @@ class SpotTable:
     """Exact-date spot lookup; missing dates return NaN."""
 
     def __init__(self, table: pd.DataFrame, *, dayfirst: bool | None = None) -> None:
-        self._dayfirst = dayfirst
-        frame = _prepare_spot_table(table, dayfirst=dayfirst)
+        date_col = _find_date_column(table, dayfirst=dayfirst)
+        self._dayfirst = infer_dayfirst(table[date_col], dayfirst=dayfirst)
+        frame = _prepare_spot_table(table, date_col, dayfirst=self._dayfirst)
         self._values = {
             pd.Timestamp(date).normalize(): float(price)
             for date, price in frame[["date", "spot"]].itertuples(index=False, name=None)
@@ -52,8 +53,7 @@ class SpotTable:
         return float(value)
 
 
-def _prepare_spot_table(table: pd.DataFrame, *, dayfirst: bool | None) -> pd.DataFrame:
-    date_col = _find_date_column(table, dayfirst=dayfirst)
+def _prepare_spot_table(table: pd.DataFrame, date_col: str, *, dayfirst: bool | None) -> pd.DataFrame:
     price_col = _require_column(table.columns, _PRICE_ALIASES, "spot")
     frame = pd.DataFrame(
         {

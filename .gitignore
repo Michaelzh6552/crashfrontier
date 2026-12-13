@@ -4,7 +4,8 @@
 /DATA/
 # Generated figures and tables
 /outputs/
-# Prebuilt site (published via the gh-pages workflow, not the main branch)
+# Online and offline documentation builds
+/site/
 /site_en/
 
 # Python
